@@ -1,10 +1,10 @@
-name: Build test APK
+name: Build Sauna 0.2.1 APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [sauna-0.2.1]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,26 +16,26 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
-      - name: Record APK size
-        shell: bash
+      - run: gradle --no-daemon assembleDebug
+      - name: Record APK
         run: |
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          bytes=$(stat -c %s "$apk")
-          cp "$apk" sauna-test-debug.apk
-          printf 'APK: %s bytes\n' "$bytes" | tee APK-size.txt
-          printf '### APK size\n%s bytes (%.2f MiB)\n\nDebug build, interface-only; no controller connection.\n' "$bytes" "$(awk "BEGIN {print $bytes/1048576}")" >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload APK and size
-        uses: actions/upload-artifact@v4
+          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.1.apk
+          sha256sum sauna-0.2.1.apk > APK-SHA256.txt
+          stat -c %s sauna-0.2.1.apk > APK-size.txt
+      - uses: actions/upload-artifact@v4
         with:
-          name: sauna-test-debug
+          name: sauna-0.2.1
           path: |
-            sauna-test-debug.apk
+            sauna-0.2.1.apk
+            APK-SHA256.txt
             APK-size.txt
           if-no-files-found: error
+      - name: Publish public APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.2.1 sauna-0.2.1.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.1 — тест связи" --notes "Android APK. Одноразовая привязка QR по мобильному интернету. Только испытания, силовые выходы заблокированы." --prerelease
