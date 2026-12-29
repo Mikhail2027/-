@@ -1,0 +1,14 @@
+name: Verify public APK
+on:
+  push:
+    branches: [sauna-0.2.3-download-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Anonymous APK download and SHA256
+        run: |
+          curl -fL --retry 3 https://github.com/Mikhail2027/-/releases/download/v0.2.3/sauna-0.2.3.apk -o sauna-0.2.3.apk
+          echo 'b4eefe720db686beb81dd0544603f9b83d92109c028b9715dec684aba2e05f8a  sauna-0.2.3.apk' | sha256sum -c -
