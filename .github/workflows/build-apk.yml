@@ -2,7 +2,7 @@ name: Build test APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, lan-rc16]
 permissions:
   contents: read
 jobs:
@@ -30,7 +30,7 @@ jobs:
           bytes=$(stat -c %s "$apk")
           cp "$apk" sauna-test-debug.apk
           printf 'APK: %s bytes\n' "$bytes" | tee APK-size.txt
-          printf '### APK size\n%s bytes (%.2f MiB)\n\nDebug build, interface-only; no controller connection.\n' "$bytes" "$(awk "BEGIN {print $bytes/1048576}")" >> "$GITHUB_STEP_SUMMARY"
+          printf '### APK size\n%s bytes (%.2f MiB)\n\nDebug build, LAN read-only controller test.\n' "$bytes" "$(awk "BEGIN {print $bytes/1048576}")" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload APK and size
         uses: actions/upload-artifact@v4
         with:
