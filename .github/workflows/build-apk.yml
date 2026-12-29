@@ -2,7 +2,7 @@ name: Build test APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, lan-rc16]
+    branches: [main, lan-rc16, qr-rc20]
 permissions:
   contents: read
 jobs:
