@@ -34,7 +34,10 @@ public class MainActivity extends Activity {
     private LinearLayout root, body;
     private TextView connection, temp, humid, target, heat, device, address, hyst, warning;
     private boolean settings, active, busy;
-    private int generation;
+    private volatile int generation;
+    private boolean writing;
+    private Button editButton, testButton, stopButton;
+    private TextView testStatus, sensorsText;
     private String ip="", key="", id="", status="Не привязан";
     private JSONObject sample;
     private SharedPreferences prefs;
@@ -128,12 +131,12 @@ public class MainActivity extends Activity {
     }
     private void parse(String value){
         String[] parts=value.trim().split("[|]",-1);
-        if(parts.length!=3||!"SAUNA20".equals(parts[0])||!privateIp(parts[1])||!validKey(parts[2])){
+        if(parts.length!=3||!("SAUNA21".equals(parts[0])||"SAUNA20".equals(parts[0]))||!privateIp(parts[1])||!validKey(parts[2])){
             new AlertDialog.Builder(this).setMessage("Нужен второй QR для входа. На контроллере нажмите «Вход».")
                 .setPositiveButton("Повторить",(d,w)->scan()).setNegativeButton("Отмена",null).show();return;
         }
         new AlertDialog.Builder(this).setTitle("Привязать контроллер?")
-            .setMessage(parts[1]+" • Только чтение в доверенной сети Wi-Fi. HTTP без шифрования.")
+            .setMessage(parts[1]+" • Подключение в доверенной сети Wi-Fi.")
             .setPositiveButton("Привязать",(d,w)->{generation++;ip=parts[1];key=parts[2];id="";sample=null;status="Проверка кода…";refresh();poll();})
             .setNegativeButton("Отмена",null).show();
     }
@@ -143,7 +146,7 @@ public class MainActivity extends Activity {
             .setNegativeButton("Отмена",null).setPositiveButton("Далее",(d,w)->parse(e.getText().toString())).show();
     }
     private void poll(){
-        if(!active||busy||ip.isEmpty()||!validKey(key))return;
+        if(!active||busy||writing||ip.isEmpty()||!validKey(key))return;
         busy=true;final int g=generation;final String host=ip,secret=key,expected=id;
         worker.execute(()->{
             JSONObject result=null;String error="Нет связи с контроллером";
@@ -169,11 +172,78 @@ public class MainActivity extends Activity {
             final JSONObject r=result;final String failure=error;
             ui.post(()->{
                 busy=false;if(g!=generation){if(active)poll();return;}
-                sample=r;status=r==null?failure:"Подключено • только чтение";
+                sample=r;status=r==null?failure:"Подключено • "+(r.optInt("version")>=21?"RC21":"RC20");
                 if(r!=null){id=r.optString("id");key=r.optString("key",secret);prefs.edit().putString("ip",host).putString("key",key).putString("id",id).apply();}
                 if(r!=null&&expected.isEmpty())show(false);else refresh();
             });
         });
+    }
+    private boolean canControl(){return sample!=null&&!id.isEmpty()&&sample.optInt("version")>=21&&sample.optBoolean("outputs_locked");}
+    private void sendCommand(String endpoint,String form){
+        if(!canControl()||writing)return;
+        writing=true;refresh();
+        final int g=generation;final String host=ip,secret=key,expected=id;
+        worker.execute(()->{
+            String message="Нет ответа. Проверьте состояние контроллера.";
+            HttpURLConnection c=null;
+            try{
+                if(g!=generation)return;
+                c=(HttpURLConnection)new URL("http://"+host+endpoint).openConnection();
+                c.setConnectTimeout(2500);c.setReadTimeout(3000);c.setInstanceFollowRedirects(false);
+                c.setRequestMethod("POST");c.setRequestProperty("X-Sauna-Key",secret);
+                c.setRequestProperty("X-Sauna-Id",expected);
+                c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
+                c.setDoOutput(true);c.setUseCaches(false);
+                byte[] data=form.getBytes(StandardCharsets.UTF_8);
+                c.setFixedLengthStreamingMode(data.length);
+                try(java.io.OutputStream out=c.getOutputStream()){out.write(data);}
+                int code=c.getResponseCode();
+                if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":endpoint.equals("/api/test")?"Тест связи принят (15 секунд)":"Стоп принят";
+                else if(code==409)message="Уставка изменилась на контроллере. Откройте настройки снова.";
+                else if(code==403)message="Доступ устарел. Привяжите контроллер снова.";
+                else if(code==400)message="Недопустимые параметры";
+                else if(code==500)message="Контроллер не подтвердил сохранение";
+            }catch(Exception ignored){}finally{
+                if(c!=null)c.disconnect();
+                final String result=message;
+                ui.post(()->{writing=false;if(g==generation){sample=null;status="Обновление…";refresh();Toast.makeText(this,result,Toast.LENGTH_LONG).show();}if(active)poll();});
+            }
+        });
+    }
+    private void editSettings(){
+        if(!canControl())return;
+        double baseT=sample.optDouble("target",Double.NaN),baseH=sample.optDouble("hysteresis",Double.NaN);
+        if(!Double.isFinite(baseT)||!Double.isFinite(baseH))return;
+        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(22),dp(10),dp(22),dp(10));
+        label(form,"Уставка, °C (30–120)",15,TEXT,true,2);
+        EditText t=new EditText(this);t.setInputType(2);t.setSingleLine(true);t.setText(String.format(Locale.US,"%.0f",baseT));form.addView(t);
+        label(form,"Гистерезис, °C (0,5–10)",15,TEXT,true,2);
+        EditText h=new EditText(this);h.setInputType(8194);h.setSingleLine(true);h.setText(String.format(Locale.US,"%.1f",baseH));form.addView(h);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Температура").setView(form).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                double a=Double.parseDouble(t.getText().toString().trim()),b=Double.parseDouble(h.getText().toString().trim().replace(',','.'));
+                if(!Double.isFinite(a)||a<30||a>120||a!=Math.rint(a)){t.setError("30–120, целое число");return;}
+                if(!Double.isFinite(b)||b<0.5||b>10||2*b!=Math.rint(2*b)){h.setError("0,5–10, шаг 0,5");return;}
+                if(!canControl()||writing){Toast.makeText(this,"Дождитесь связи с контроллером",Toast.LENGTH_SHORT).show();return;}
+                sendCommand("/api/settings",String.format(Locale.US,"target=%.0f&hysteresis=%.1f&base_target=%.1f&base_hysteresis=%.1f",a,b,baseT,baseH));
+                dialog.dismiss();
+            }catch(NumberFormatException e){t.setError("Проверьте числа");}
+        }));
+        dialog.show();
+    }
+    private String sensorsReport(){
+        if(sample==null||sample.optInt("version")<21)return "Нет свежей диагностики";
+        StringBuilder b=new StringBuilder();
+        int ts=sample.optInt("temp_source"),hs=sample.optInt("humidity_source");
+        b.append("Источник температуры: ").append(ts==1?"DS18B20":ts==2?"DHT22":"нет").append("\n");
+        b.append("Источник влажности: ").append(sample.optBoolean("humidity_choice")?"требуется выбор":hs==1?"DHT22":hs==2?"I²C":"нет").append("\n\n");
+        b.append("DS18B20: ").append(sample.optInt("ds_count")).append(" • ").append(number("ds_temp","°C")).append("\n");
+        b.append("AM2302 / DHT22: ").append(sample.optBoolean("dht_present")?number("dht_temp","°C")+" / "+number("dht_humidity","%"):"не обнаружен").append("\n");
+        String[] codes={"sht44","sht45","bme76","bme77"},names={"SHT3x 0x44","SHT3x 0x45","BME280 0x76","BME280 0x77"};
+        for(int i=0;i<codes.length;i++)b.append(names[i]).append(": ").append(sample.optBoolean(codes[i]+"_present")?number(codes[i]+"_temp","°C")+" / "+number(codes[i]+"_humidity","%"):"нет").append("\n");
+        b.append("MCP23017: ").append(sample.optBoolean("mcp_fault")?"ошибка":sample.optBoolean("mcp_present")?"обнаружен":"не обнаружен");
+        return b.toString();
     }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -183,10 +253,10 @@ public class MainActivity extends Activity {
     private Button button(String s,boolean enabled,View.OnClickListener l){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setEnabled(enabled);b.setOnClickListener(l);return b;}
     private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(42));box.addView(r);return b;}
     private void show(boolean s){
-        settings=s;temp=humid=target=heat=device=address=hyst=warning=null;
+        settings=s;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);root.setPadding(dp(20),dp(35),dp(20),dp(16));root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(20)+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),dp(20)+i.getSystemWindowInsetRight(),dp(12)+i.getSystemWindowInsetBottom());return i;});
         setContentView(root);root.requestApplyInsets();
-        label(root,"САУНА  /  RC20",13,ACCENT,true,4);label(root,s?"Настройки":"Запуск и контроль",26,TEXT,true,8);
+        label(root,"САУНА  /  RC21",13,ACCENT,true,4);label(root,s?"Настройки":"Запуск и контроль",26,TEXT,true,8);
         connection=label(root,status,14,MUTED,false,16);
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
@@ -194,11 +264,12 @@ public class MainActivity extends Activity {
             d.addView(button("Сканировать QR 2 для входа",true,v->scan()));
             d.addView(button("Вставить текст QR 2",true,v->manual()));
             d.addView(button("Удалить привязку",true,v->{generation++;ip=key=id="";sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
-            LinearLayout c=card("Параметры контроллера");target=row(c,"Уставка");hyst=row(c,"Гистерезис");label(c,"Настройки меняются только на экране контроллера.",13,MUTED,false,0);
+            LinearLayout c=card("Параметры контроллера");target=row(c,"Уставка");hyst=row(c,"Гистерезис");editButton=button("Изменить температуру",false,v->editSettings());c.addView(editButton);
+            LinearLayout diagnostic=card("Диагностика датчиков");sensorsText=label(diagnostic,"",14,TEXT,false,0);
         }else{
             if(id.isEmpty())body.addView(button("Сканировать QR 2 для входа",true,v->scan()));
             LinearLayout c=card("Состояние");temp=row(c,"Температура");humid=row(c,"Влажность");target=row(c,"Уставка");heat=row(c,"Нагрев");warning=label(c,"",13,MUTED,false,0);
-            LinearLayout control=card("Управление");control.addView(button("Запустить",false,null));control.addView(button("Остановить",false,null));label(control,"Силовые выходы заблокированы",13,MUTED,false,0);
+            LinearLayout control=card("Управление");testButton=button("Тест связи",false,v->sendCommand("/api/test",""));control.addView(testButton);stopButton=button("Стоп",false,v->sendCommand("/api/stop",""));control.addView(stopButton);testStatus=label(control,"",13,MUTED,false,4);label(control,"Силовые выходы заблокированы",13,MUTED,false,0);
         }
         root.addView(button(s?"Контроль":"Настройки",true,v->show(!settings)),new LinearLayout.LayoutParams(-1,dp(54)));refresh();
     }
@@ -206,6 +277,12 @@ public class MainActivity extends Activity {
     private void put(TextView v,String s){if(v!=null)v.setText(s);}
     private void refresh(){
         put(connection,status);put(temp,number("temperature","°C"));put(humid,number("humidity","%"));put(target,number("target","°C"));put(hyst,number("hysteresis","°C"));
+        boolean enabled=canControl()&&!writing;
+        if(editButton!=null)editButton.setEnabled(enabled);
+        if(testButton!=null)testButton.setEnabled(enabled&&!sample.optBoolean("test"));
+        if(stopButton!=null)stopButton.setEnabled(enabled);
+        put(testStatus,sample!=null&&sample.optBoolean("test")?"Тест связи активен":"Тест связи выключен");
+        put(sensorsText,sensorsReport());
         put(heat,"Заблокирован");put(device,id.isEmpty()?"Не задан":id);put(address,ip.isEmpty()?"Не подключён":ip);
         put(warning,sample==null?"Нет свежих данных":sample.optBoolean("fault")?"Авария контроллера":sample.isNull("temperature")?"Датчик температуры не найден / нет данных":"Показания обновляются");
     }
