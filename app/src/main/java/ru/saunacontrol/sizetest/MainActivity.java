@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     private String invitationRequest="";
     private final RemoteLink remoteLink=new RemoteLink();
     private Button editButton, testButton, stopButton;
-    private TextView testStatus, sensorsText;
+    private TextView testStatus, sensorsText, usersText, slotText;
     private String ip="", key="", id="", status="Не привязан";
     private JSONObject sample;
     private SharedPreferences prefs;
@@ -144,7 +144,7 @@ public class MainActivity extends Activity {
         }
         final boolean mobile="SAUNA021".equals(parts[0]);
         new AlertDialog.Builder(this).setTitle("Привязать контроллер?")
-            .setMessage(mobile?"Одноразовый вход через Интернет. Wi-Fi телефона не требуется. Новый вход заменяет прежнюю привязку.":parts[1]+" • Подключение в доверенной сети Wi-Fi.")
+            .setMessage(mobile?"Одноразовый вход через Интернет. Wi-Fi телефона не требуется. Для версии контроллера 0.2.3 каждый телефон получает отдельную привязку.":parts[1]+" • Подключение в доверенной сети Wi-Fi.")
             .setPositiveButton("Привязать",(d,w)->{generation++;remoteInvitation=mobile;invitationRequest=mobile?RemoteLink.fresh():"";ip=parts[1];key=parts[2];id="";boundVersion=0;sample=null;status="Проверка кода…";refresh();poll();})
             .setNegativeButton("Отмена",null).show();
     }
@@ -318,22 +318,22 @@ public class MainActivity extends Activity {
     private Button button(String s,boolean enabled,View.OnClickListener l){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setEnabled(enabled);b.setOnClickListener(l);return b;}
     private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(42));box.addView(r);return b;}
     private void show(boolean s){
-        settings=s;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
+        settings=s;usersText=slotText=null;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);root.setPadding(dp(20),dp(35),dp(20),dp(16));root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(20)+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),dp(20)+i.getSystemWindowInsetRight(),dp(12)+i.getSystemWindowInsetBottom());return i;});
         setContentView(root);root.requestApplyInsets();
-        label(root,"САУНА  /  0.2.1",13,ACCENT,true,4);label(root,s?"Настройки":"Запуск и контроль",26,TEXT,true,8);
+        label(root,"САУНА  /  0.2.3",13,ACCENT,true,4);label(root,s?"Настройки":"Запуск и контроль",26,TEXT,true,8);
         connection=label(root,status,14,MUTED,false,16);
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
-            LinearLayout d=card("Контроллер");device=row(d,"Идентификатор");address=row(d,"Адрес");
+            LinearLayout d=card("Контроллер");device=row(d,"Идентификатор");address=row(d,"Адрес");slotText=row(d,"Мой телефон");usersText=row(d,"В сети / привязано");
             d.addView(button("Сканировать QR 2 для входа",true,v->scan()));
             d.addView(button("Вставить текст QR 2",true,v->manual()));
-            d.addView(button("Удалить привязку",true,v->{generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
+            d.addView(button("Удалить вход на телефоне",true,v->{generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
             LinearLayout c=card("Параметры контроллера");target=row(c,"Уставка");hyst=row(c,"Гистерезис");editButton=button("Изменить температуру",false,v->editSettings());c.addView(editButton);
             LinearLayout diagnostic=card("Диагностика датчиков");sensorsText=label(diagnostic,"",14,TEXT,false,0);
         }else{
             if(id.isEmpty())body.addView(button("Сканировать QR 2 для входа",true,v->scan()));
-            LinearLayout c=card("Состояние");temp=row(c,"Температура");humid=row(c,"Влажность");target=row(c,"Уставка");heat=row(c,"Нагрев");warning=label(c,"",13,MUTED,false,0);
+            LinearLayout c=card("Состояние");usersText=row(c,"В сети / привязано");temp=row(c,"Температура");humid=row(c,"Влажность");target=row(c,"Уставка");heat=row(c,"Нагрев");warning=label(c,"",13,MUTED,false,0);
             LinearLayout control=card("Управление");testButton=button("Тест связи",false,v->sendCommand("/api/test",""));control.addView(testButton);stopButton=button("Стоп",false,v->sendCommand("/api/stop",""));control.addView(stopButton);testStatus=label(control,"",13,MUTED,false,4);label(control,"Силовые выходы заблокированы",13,MUTED,false,0);
         }
         root.addView(button(s?"Контроль":"Настройки",true,v->show(!settings)),new LinearLayout.LayoutParams(-1,dp(54)));refresh();
@@ -341,7 +341,7 @@ public class MainActivity extends Activity {
     private String number(String name,String unit){if(sample==null||sample.isNull(name))return "— "+unit;double d=sample.optDouble(name,Double.NaN);return Double.isFinite(d)?String.format(Locale.getDefault(),"%.1f %s",d,unit):"— "+unit;}
     private void put(TextView v,String s){if(v!=null)v.setText(s);}
     private void refresh(){
-        put(connection,status);put(temp,number("temperature","°C"));put(humid,number("humidity","%"));put(target,number("target","°C"));put(hyst,number("hysteresis","°C"));
+        put(connection,status);put(usersText,sample!=null&&sample.optInt("version")>=27?sample.optInt("online")+" / "+sample.optInt("users"):"—");put(slotText,sample!=null&&sample.optInt("user_slot")>0?"№ "+sample.optInt("user_slot"):"—");put(temp,number("temperature","°C"));put(humid,number("humidity","%"));put(target,number("target","°C"));put(hyst,number("hysteresis","°C"));
         boolean enabled=canControl()&&!writing;
         if(editButton!=null)editButton.setEnabled(enabled);
         if(testButton!=null)testButton.setEnabled(enabled&&!sample.optBoolean("test"));
