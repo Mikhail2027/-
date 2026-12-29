@@ -13,6 +13,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -35,7 +38,9 @@ public class MainActivity extends Activity {
     private TextView connection, temp, humid, target, heat, device, address, hyst, warning;
     private boolean settings, active, busy;
     private volatile int generation;
-    private boolean writing;
+    private boolean writing, viaInternet;
+    private int boundVersion;
+    private final RemoteLink remoteLink=new RemoteLink();
     private Button editButton, testButton, stopButton;
     private TextView testStatus, sensorsText;
     private String ip="", key="", id="", status="Не привязан";
@@ -47,14 +52,14 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         prefs=getSharedPreferences("local_pair",MODE_PRIVATE);
-        ip=prefs.getString("ip","");key=prefs.getString("key","");id=prefs.getString("id","");
+        ip=prefs.getString("ip","");key=prefs.getString("key","");id=prefs.getString("id","");boundVersion=prefs.getInt("version",0);
         if(!privateIp(ip)||!validKey(key)){ip="";key="";id="";}
         if(!ip.isEmpty())status="Подключение...";
         show(false);
     }
     @Override protected void onResume(){super.onResume();active=true;ui.removeCallbacks(tick);ui.post(tick);}
     @Override protected void onPause(){closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
-    @Override protected void onDestroy(){generation++;active=false;ui.removeCallbacksAndMessages(null);worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;active=false;ui.removeCallbacksAndMessages(null);worker.execute(remoteLink::close);worker.shutdown();super.onDestroy();}
     private static boolean privateIp(String ip){
         if(ip==null||!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
         String[] parts=ip.split("\\.");int[] n=new int[4];
@@ -131,13 +136,13 @@ public class MainActivity extends Activity {
     }
     private void parse(String value){
         String[] parts=value.trim().split("[|]",-1);
-        if(parts.length!=3||!("SAUNA21".equals(parts[0])||"SAUNA20".equals(parts[0]))||!privateIp(parts[1])||!validKey(parts[2])){
+        if(parts.length!=3||!("SAUNA22".equals(parts[0])||"SAUNA21".equals(parts[0])||"SAUNA20".equals(parts[0]))||!privateIp(parts[1])||!validKey(parts[2])){
             new AlertDialog.Builder(this).setMessage("Нужен второй QR для входа. На контроллере нажмите «Вход».")
                 .setPositiveButton("Повторить",(d,w)->scan()).setNegativeButton("Отмена",null).show();return;
         }
         new AlertDialog.Builder(this).setTitle("Привязать контроллер?")
             .setMessage(parts[1]+" • Подключение в доверенной сети Wi-Fi.")
-            .setPositiveButton("Привязать",(d,w)->{generation++;ip=parts[1];key=parts[2];id="";sample=null;status="Проверка кода…";refresh();poll();})
+            .setPositiveButton("Привязать",(d,w)->{generation++;ip=parts[1];key=parts[2];id="";boundVersion=0;sample=null;status="Проверка кода…";refresh();poll();})
             .setNegativeButton("Отмена",null).show();
     }
     private void manual(){
@@ -145,35 +150,68 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Вставьте текст второго QR").setView(e)
             .setNegativeButton("Отмена",null).setPositiveButton("Далее",(d,w)->parse(e.getText().toString())).show();
     }
+    private Network localNetwork(){
+        ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        if(cm==null)return null;
+        Network current=cm.getActiveNetwork();
+        NetworkCapabilities cap=current==null?null:cm.getNetworkCapabilities(current);
+        if(cap!=null&&(cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)||cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)))return current;
+        for(Network n:cm.getAllNetworks()){
+            cap=cm.getNetworkCapabilities(n);
+            if(cap!=null&&cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))return n;
+        }
+        return null;
+    }
+    private static String readResponse(HttpURLConnection c)throws Exception{
+        try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[512];int n;
+            while((n=in.read(buf))!=-1){if(out.size()+n>4096)throw new java.io.IOException("large");out.write(buf,0,n);}
+            return new String(out.toByteArray(),StandardCharsets.UTF_8);
+        }
+    }
+    private HttpURLConnection localConnection(Network net,String host,String path)throws Exception{
+        if(net==null)throw new java.io.IOException("Wi-Fi unavailable");
+        HttpURLConnection c=(HttpURLConnection)net.openConnection(new URL("http://"+host+path));
+        c.setConnectTimeout(1400);c.setReadTimeout(1800);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
+        return c;
+    }
+    private boolean verifyLocal(Network net,String host,String expected)throws Exception{
+        HttpURLConnection c=localConnection(net,host,"/api/identity");
+        try{return c.getResponseCode()==200&&expected.equals(readResponse(c));}finally{c.disconnect();}
+    }
+    private boolean validStatus(JSONObject j,String expected)throws Exception{
+        String other=j.getString("id");return j.getInt("protocol")==1&&other.matches("CYD-[0-9A-F]{12}")&&(expected.isEmpty()||expected.equals(other));
+    }
     private void poll(){
         if(!active||busy||writing||ip.isEmpty()||!validKey(key))return;
-        busy=true;final int g=generation;final String host=ip,secret=key,expected=id;
+        busy=true;final int g=generation,version=boundVersion;final String host=ip,secret=key,expected=id;
         worker.execute(()->{
-            JSONObject result=null;String error="Нет связи с контроллером";
+            JSONObject result=null;boolean online=false;String error=expected.isEmpty()?"Для первой привязки подключитесь к Wi-Fi контроллера":"Нет связи • проверьте ИНТ на контроллере";
             HttpURLConnection c=null;
-            try{
-                c=(HttpURLConnection)new URL("http://"+host+(expected.isEmpty()?"/api/pair":"/api/status")).openConnection();
-                c.setConnectTimeout(2500);c.setReadTimeout(2500);c.setInstanceFollowRedirects(false);
-                c.setRequestMethod("GET");c.setRequestProperty("X-Sauna-Key",secret);c.setUseCaches(false);
+            Network net=localNetwork();
+            if(net!=null)try{
+                if(!expected.isEmpty()&&version>=22&&!verifyLocal(net,host,expected))throw new java.io.IOException("different LAN");
+                c=localConnection(net,host,expected.isEmpty()?"/api/pair":"/api/status");
+                c.setRequestMethod("GET");c.setRequestProperty("X-Sauna-Key",secret);
                 int code=c.getResponseCode();
                 if(code==403)error="Код недействителен. Привяжите заново";
                 else if(code==200){
-                    try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                        byte[] buf=new byte[512];int n;
-                        while((n=in.read(buf))!=-1){if(out.size()+n>4096)throw new Exception("too large");out.write(buf,0,n);}
-                        JSONObject j=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
-                        String remote=j.getString("id");
-                        if(j.getInt("protocol")!=1||!remote.matches("CYD-[0-9A-F]{12}"))throw new Exception("bad identity");
-                        if(!expected.isEmpty()&&!expected.equals(remote))error="Другой контроллер. Привяжите заново";
-                        else if(!expected.isEmpty()||validKey(j.optString("key")))result=j;
-                    }
+                    JSONObject j=new JSONObject(readResponse(c));
+                    if(validStatus(j,expected)&&(!expected.isEmpty()||validKey(j.optString("key"))))result=j;
                 }
             }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
-            final JSONObject r=result;final String failure=error;
+            if(result==null&&!expected.isEmpty()&&version>=22)try{
+                RemoteLink.Reply reply=remoteLink.rpc(secret,"status");
+                if(reply.code==200&&validStatus(reply.json,expected)&&reply.json.optInt("version")>=22){
+                    result=reply.json;online=true;
+                }
+            }catch(Exception ignored){}
+            if(result!=null&&!online)remoteLink.close();
+            final JSONObject r=result;final boolean internet=online;final String failure=error;
             ui.post(()->{
                 busy=false;if(g!=generation){if(active)poll();return;}
-                sample=r;status=r==null?failure:"Подключено • "+(r.optInt("version")>=21?"RC21":"RC20");
-                if(r!=null){id=r.optString("id");key=r.optString("key",secret);prefs.edit().putString("ip",host).putString("key",key).putString("id",id).apply();}
+                sample=r;viaInternet=internet;status=r==null?failure:internet?"Подключено • Интернет":"Подключено • Wi-Fi / VPN";
+                if(r!=null){id=r.optString("id");key=r.optString("key",secret);boundVersion=r.optInt("version");prefs.edit().putString("ip",host).putString("key",key).putString("id",id).putInt("version",boundVersion).apply();}
                 if(r!=null&&expected.isEmpty())show(false);else refresh();
             });
         });
@@ -182,22 +220,41 @@ public class MainActivity extends Activity {
     private void sendCommand(String endpoint,String form){
         if(!canControl()||writing)return;
         writing=true;refresh();
+        final boolean remote=viaInternet;final int version=boundVersion;
         final int g=generation;final String host=ip,secret=key,expected=id;
         worker.execute(()->{
             String message="Нет ответа. Проверьте состояние контроллера.";
             HttpURLConnection c=null;
             try{
                 if(g!=generation)return;
-                c=(HttpURLConnection)new URL("http://"+host+endpoint).openConnection();
-                c.setConnectTimeout(2500);c.setReadTimeout(3000);c.setInstanceFollowRedirects(false);
-                c.setRequestMethod("POST");c.setRequestProperty("X-Sauna-Key",secret);
-                c.setRequestProperty("X-Sauna-Id",expected);
-                c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
-                c.setDoOutput(true);c.setUseCaches(false);
-                byte[] data=form.getBytes(StandardCharsets.UTF_8);
-                c.setFixedLengthStreamingMode(data.length);
-                try(java.io.OutputStream out=c.getOutputStream()){out.write(data);}
-                int code=c.getResponseCode();
+                int code;
+                if(remote){
+                    RemoteLink.Reply status=remoteLink.rpc(secret,"status");
+                    if(status.code!=200||!validStatus(status.json,expected))throw new java.io.IOException("identity");
+                    String challenge=status.json.optString("challenge");
+                    if(!validKey(challenge))throw new java.io.IOException("challenge");
+                    String cmd=endpoint.equals("/api/settings")?"settings":endpoint.equals("/api/test")?"test":"stop";
+                    String request=cmd+"|"+challenge;
+                    if(cmd.equals("settings")){
+                        String[] args=form.split("&");
+                        if(args.length!=4)throw new java.io.IOException("settings");
+                        for(String arg:args)request+="|"+arg.substring(arg.indexOf('=')+1);
+                    }
+                    if(g!=generation)return;
+                    code=remoteLink.rpc(secret,request).code;
+                }else{
+                    Network net=localNetwork();
+                    if(version>=22&&!verifyLocal(net,host,expected))throw new java.io.IOException("identity");
+                    c=localConnection(net,host,endpoint);
+                    c.setRequestMethod("POST");c.setRequestProperty("X-Sauna-Key",secret);
+                    c.setRequestProperty("X-Sauna-Id",expected);
+                    c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
+                    c.setDoOutput(true);
+                    byte[] data=form.getBytes(StandardCharsets.UTF_8);
+                    c.setFixedLengthStreamingMode(data.length);
+                    try(java.io.OutputStream out=c.getOutputStream()){out.write(data);}
+                    code=c.getResponseCode();
+                }
                 if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":endpoint.equals("/api/test")?"Тест связи принят (15 секунд)":"Стоп принят";
                 else if(code==409)message="Уставка изменилась на контроллере. Откройте настройки снова.";
                 else if(code==403)message="Доступ устарел. Привяжите контроллер снова.";
@@ -256,14 +313,14 @@ public class MainActivity extends Activity {
         settings=s;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);root.setPadding(dp(20),dp(35),dp(20),dp(16));root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(20)+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),dp(20)+i.getSystemWindowInsetRight(),dp(12)+i.getSystemWindowInsetBottom());return i;});
         setContentView(root);root.requestApplyInsets();
-        label(root,"САУНА  /  RC21",13,ACCENT,true,4);label(root,s?"Настройки":"Запуск и контроль",26,TEXT,true,8);
+        label(root,"САУНА  /  RC22",13,ACCENT,true,4);label(root,s?"Настройки":"Запуск и контроль",26,TEXT,true,8);
         connection=label(root,status,14,MUTED,false,16);
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
             LinearLayout d=card("Контроллер");device=row(d,"Идентификатор");address=row(d,"Адрес");
             d.addView(button("Сканировать QR 2 для входа",true,v->scan()));
             d.addView(button("Вставить текст QR 2",true,v->manual()));
-            d.addView(button("Удалить привязку",true,v->{generation++;ip=key=id="";sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
+            d.addView(button("Удалить привязку",true,v->{generation++;ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
             LinearLayout c=card("Параметры контроллера");target=row(c,"Уставка");hyst=row(c,"Гистерезис");editButton=button("Изменить температуру",false,v->editSettings());c.addView(editButton);
             LinearLayout diagnostic=card("Диагностика датчиков");sensorsText=label(diagnostic,"",14,TEXT,false,0);
         }else{
