@@ -1,76 +1,354 @@
 package ru.saunacontrol.sizetest;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.hardware.Camera;
+import android.view.SurfaceView;
+import android.view.SurfaceHolder;
+import com.google.zxing.*;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.widget.*;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/** Size-test UI only. It never connects to or operates any equipment. */
 public class MainActivity extends Activity {
-    private static final int BACK = Color.rgb(17, 22, 27);
-    private static final int PANEL = Color.rgb(37, 46, 53);
-    private static final int TEXT = Color.rgb(244, 241, 232);
-    private static final int MUTED = Color.rgb(181, 190, 191);
-    private static final int ACCENT = Color.rgb(232, 179, 110);
+    private static final int BACK=0xff11161b, PANEL=0xff252e35, TEXT=0xfff4f1e8, MUTED=0xffb5bebf, ACCENT=0xffe8b36e;
     private LinearLayout root, body;
-    private int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
-    private GradientDrawable background(int color, int radius) {
-        GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d;
+    private TextView connection, temp, humid, target, heat, device, address, hyst, warning;
+    private boolean settings, active, busy;
+    private volatile int generation;
+    private boolean writing, viaInternet;
+    private int boundVersion;
+    private boolean remoteInvitation;
+    private String invitationRequest="";
+    private final RemoteLink remoteLink=new RemoteLink();
+    private Button editButton, testButton, stopButton;
+    private TextView testStatus, sensorsText;
+    private String ip="", key="", id="", status="Не привязан";
+    private JSONObject sample;
+    private SharedPreferences prefs;
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final Runnable tick=new Runnable(){public void run(){if(active){poll();ui.postDelayed(this,2500);}}};
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        prefs=getSharedPreferences("local_pair",MODE_PRIVATE);
+        ip=prefs.getString("ip","");key=prefs.getString("key","");id=prefs.getString("id","");boundVersion=prefs.getInt("version",0);
+        if(!privateIp(ip)||!validKey(key)){ip="";key="";id="";}
+        if(!ip.isEmpty())status="Подключение...";
+        show(false);
     }
-    @Override public void onCreate(Bundle state) { super.onCreate(state); show(false); }
-    private TextView text(String value, int sp, int color, boolean bold) {
-        TextView t = new TextView(this); t.setText(value); t.setTextColor(color); t.setTextSize(sp);
-        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD); return t;
+    @Override protected void onResume(){super.onResume();active=true;ui.removeCallbacks(tick);ui.post(tick);}
+    @Override protected void onPause(){closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
+    @Override protected void onDestroy(){generation++;active=false;ui.removeCallbacksAndMessages(null);worker.execute(remoteLink::close);worker.shutdown();super.onDestroy();}
+    private static boolean privateIp(String ip){
+        if(ip==null||!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
+        String[] parts=ip.split("\\.");int[] n=new int[4];
+        for(int i=0;i<4;i++){n[i]=Integer.parseInt(parts[i]);if(n[i]>255||!parts[i].equals(Integer.toString(n[i])))return false;}
+        return n[0]==10||(n[0]==172&&n[1]>=16&&n[1]<=31)||(n[0]==192&&n[1]==168);
     }
-    private void label(LinearLayout box, String value, int sp, int color, boolean bold, int bottom) {
-        TextView t = text(value, sp, color, bold); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1,-2);
-        lp.bottomMargin=dp(bottom); box.addView(t,lp);
+    private static boolean validKey(String x){return x!=null&&x.matches("[0-9a-f]{32}");}
+    private Camera camera;
+    private AlertDialog scanner;
+    private long nextFrame;
+    private void closeScanner(){
+        Camera c=camera;camera=null;
+        if(c!=null){try{c.setPreviewCallback(null);c.stopPreview();}catch(RuntimeException ignored){}c.release();}
+        AlertDialog d=scanner;scanner=null;if(d!=null)d.dismiss();
     }
-    private LinearLayout card(String title) {
-        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(18),dp(16),dp(18),dp(16)); c.setBackground(background(PANEL,16));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(12); body.addView(c,lp);
-        label(c,title,17,TEXT,true,12); return c;
+    @Override public void onRequestPermissionsResult(int code,String[] names,int[] results){
+        super.onRequestPermissionsResult(code,names,results);
+        if(code!=20)return;
+        if(results.length>0&&results[0]==0)scan();
+        else Toast.makeText(this,"Разрешите камеру или вставьте текст второго QR",Toast.LENGTH_LONG).show();
     }
-    private Button button(String name, boolean enabled, View.OnClickListener action) {
-        Button b = new Button(this); b.setText(name); b.setAllCaps(false); b.setTextSize(15);
-        b.setEnabled(enabled); b.setOnClickListener(action); return b;
+    private void scan(){
+        if(checkSelfPermission(android.Manifest.permission.CAMERA)!=0){
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA},20);return;
+        }
+        SurfaceView preview=new SurfaceView(this);
+        LinearLayout box=new LinearLayout(this);
+        box.addView(preview,new LinearLayout.LayoutParams(-1,Math.min(dp(340),getResources().getDisplayMetrics().heightPixels/2)));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Наведите на QR 2 • Вход").setView(box)
+            .setNegativeButton("Отмена",null).create();
+        scanner=dialog;
+        dialog.setOnDismissListener(d->{if(scanner==dialog)closeScanner();});
+        preview.getHolder().addCallback(new SurfaceHolder.Callback(){
+            public void surfaceChanged(SurfaceHolder h,int f,int w,int height){}
+            public void surfaceDestroyed(SurfaceHolder h){if(scanner==dialog)closeScanner();}
+            public void surfaceCreated(SurfaceHolder h){
+                if(scanner!=dialog)return;
+                try{
+                    int index=0;
+                    Camera.CameraInfo info=new Camera.CameraInfo();
+                    for(int i=0;i<Camera.getNumberOfCameras();i++){
+                        Camera.getCameraInfo(i,info);if(info.facing==Camera.CameraInfo.CAMERA_FACING_BACK){index=i;break;}
+                    }
+                    Camera.getCameraInfo(index,info);
+                    camera=Camera.open(index);
+                    Camera.Parameters params=camera.getParameters();
+                    Camera.Size best=params.getPreviewSize();
+                    for(Camera.Size size:params.getSupportedPreviewSizes())
+                        if(Math.abs(size.width-800)<Math.abs(best.width-800))best=size;
+                    params.setPreviewSize(best.width,best.height);
+                    if(params.getSupportedFocusModes().contains("continuous-picture"))params.setFocusMode("continuous-picture");
+                    camera.setParameters(params);
+                    camera.setDisplayOrientation((info.orientation+360-getWindowManager().getDefaultDisplay().getRotation()*90)%360);
+                    camera.setPreviewDisplay(h);
+                    camera.setPreviewCallback((data,c)->{
+                        long now=android.os.SystemClock.elapsedRealtime();
+                        if(c!=camera||now<nextFrame)return;
+                        nextFrame=now+240;
+                        Camera.Size dim=c.getParameters().getPreviewSize();
+                        int w=dim.width,y=dim.height;
+                        String value;
+                        try{
+                            LuminanceSource src=new PlanarYUVLuminanceSource(data,w,y,0,0,w,y,false);
+                            value=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(src))).getText();
+                        }catch(Exception e){return;}
+                        nextFrame=Long.MAX_VALUE;
+                        ui.post(()->{if(scanner==dialog){closeScanner();parse(value);}});
+                    });
+                    nextFrame=0;camera.startPreview();
+                }catch(Exception e){ui.post(()->{if(scanner==dialog){closeScanner();Toast.makeText(MainActivity.this,"Камера недоступна",Toast.LENGTH_LONG).show();}});}
+            }
+        });
+        dialog.show();
     }
-    private void row(LinearLayout box, String left, String right) {
-        LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView a=text(left,15,MUTED,false), b=text(right,15,TEXT,true); b.setGravity(Gravity.END);
-        row.addView(a,new LinearLayout.LayoutParams(0,dp(38),1)); row.addView(b,new LinearLayout.LayoutParams(0,dp(38),1)); box.addView(row);
+    private void parse(String value){
+        String[] parts=value.trim().split("[|]",-1);
+        if(parts.length!=3||!("SAUNA021".equals(parts[0])||"SAUNA22".equals(parts[0])||"SAUNA21".equals(parts[0])||"SAUNA20".equals(parts[0]))||!privateIp(parts[1])||!validKey(parts[2])){
+            new AlertDialog.Builder(this).setMessage("Нужен второй QR для входа. На контроллере нажмите «Вход».")
+                .setPositiveButton("Повторить",(d,w)->scan()).setNegativeButton("Отмена",null).show();return;
+        }
+        final boolean mobile="SAUNA021".equals(parts[0]);
+        new AlertDialog.Builder(this).setTitle("Привязать контроллер?")
+            .setMessage(mobile?"Одноразовый вход через Интернет. Wi-Fi телефона не требуется. Новый вход заменяет прежнюю привязку.":parts[1]+" • Подключение в доверенной сети Wi-Fi.")
+            .setPositiveButton("Привязать",(d,w)->{generation++;remoteInvitation=mobile;invitationRequest=mobile?RemoteLink.fresh():"";ip=parts[1];key=parts[2];id="";boundVersion=0;sample=null;status="Проверка кода…";refresh();poll();})
+            .setNegativeButton("Отмена",null).show();
     }
-    private void show(boolean settings) {
-        root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(BACK);
-        root.setPadding(dp(20),dp(35),dp(20),dp(16)); setContentView(root);
-        label(root,"САУНА",13,ACCENT,true,4); label(root,settings?"Настройки":"Запуск и контроль",26,TEXT,true,8);
-        label(root,"Демонстрация · контроллер не подключён",14,MUTED,false,16);
-        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(false); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        body=new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); scroll.addView(body);
-        if(settings) renderSettings(); else renderStatus();
-        Button nav=button(settings?"Контроль":"Настройки",true,v->show(!settings)); root.addView(nav,new LinearLayout.LayoutParams(-1,dp(54)));
+    private void manual(){
+        EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(129);
+        new AlertDialog.Builder(this).setTitle("Вставьте текст второго QR").setView(e)
+            .setNegativeButton("Отмена",null).setPositiveButton("Далее",(d,w)->parse(e.getText().toString())).show();
     }
-    private void renderStatus() {
-        LinearLayout s=card("Состояние"); row(s,"Подключение","Нет связи"); row(s,"Температура","— °C");
-        row(s,"Влажность","— %"); row(s,"Уставка","— °C"); row(s,"Нагрев","Заблокирован");
-        LinearLayout controls=card("Управление");
-        controls.addView(button("Запустить",false,null),new LinearLayout.LayoutParams(-1,dp(48)));
-        controls.addView(button("Остановить",false,null),new LinearLayout.LayoutParams(-1,dp(48)));
-        label(controls,"Кнопки недоступны в тестовой версии.",13,MUTED,false,0);
+    private Network localNetwork(){
+        ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        if(cm==null)return null;
+        Network current=cm.getActiveNetwork();
+        NetworkCapabilities cap=current==null?null:cm.getNetworkCapabilities(current);
+        if(cap!=null&&(cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)||cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)))return current;
+        for(Network n:cm.getAllNetworks()){
+            cap=cm.getNetworkCapabilities(n);
+            if(cap!=null&&cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))return n;
+        }
+        return null;
     }
-    private void renderSettings() {
-        LinearLayout device=card("Контроллер"); row(device,"Идентификатор","Не задан"); row(device,"Адрес","Не подключён");
-        device.addView(button("Привязать контроллер",false,null),new LinearLayout.LayoutParams(-1,dp(48)));
-        LinearLayout control=card("Параметры"); row(control,"Температура","— °C"); row(control,"Гистерезис","— °C");
-        row(control,"Уведомления","Не подключены");
-        label(control,"Настройки и регистрация появятся после подключения сервера контроллера.",13,MUTED,false,0);
+    private static String readResponse(HttpURLConnection c)throws Exception{
+        try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[512];int n;
+            while((n=in.read(buf))!=-1){if(out.size()+n>4096)throw new java.io.IOException("large");out.write(buf,0,n);}
+            return new String(out.toByteArray(),StandardCharsets.UTF_8);
+        }
+    }
+    private HttpURLConnection localConnection(Network net,String host,String path)throws Exception{
+        if(net==null)throw new java.io.IOException("Wi-Fi unavailable");
+        HttpURLConnection c=(HttpURLConnection)net.openConnection(new URL("http://"+host+path));
+        c.setConnectTimeout(1400);c.setReadTimeout(1800);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
+        return c;
+    }
+    private boolean verifyLocal(Network net,String host,String expected)throws Exception{
+        HttpURLConnection c=localConnection(net,host,"/api/identity");
+        try{return c.getResponseCode()==200&&expected.equals(readResponse(c));}finally{c.disconnect();}
+    }
+    private boolean validStatus(JSONObject j,String expected)throws Exception{
+        String other=j.getString("id");return j.getInt("protocol")==1&&other.matches("CYD-[0-9A-F]{12}")&&(expected.isEmpty()||expected.equals(other));
+    }
+    private void poll(){
+        if(!active||busy||writing||ip.isEmpty()||!validKey(key))return;
+        busy=true;final int g=generation,version=boundVersion;final String host=ip,secret=key,expected=id;
+        final boolean pairRemote=expected.isEmpty()&&remoteInvitation;final String pairRid=invitationRequest;
+        worker.execute(()->{
+            JSONObject result=null;boolean online=false;String error=expected.isEmpty()?(pairRemote?"Ожидание QR 2 • проверьте Интернет контроллера и повторите сканирование при истечении кода":"Для первой привязки подключитесь к Wi-Fi контроллера"):"Нет связи • проверьте ИНТ на контроллере";
+            HttpURLConnection c=null;
+            Network net=localNetwork();
+            if(pairRemote)try{
+                RemoteLink.Reply reply=remoteLink.rpc("pair:"+secret,"pair",pairRid);
+                if(reply.code==200&&validStatus(reply.json,"")&&validKey(reply.json.optString("key"))&&reply.json.optInt("version")>=25){result=reply.json;online=true;}
+            }catch(Exception ignored){}
+            if(!pairRemote&&net!=null)try{
+                if(!expected.isEmpty()&&version>=22&&!verifyLocal(net,host,expected))throw new java.io.IOException("different LAN");
+                c=localConnection(net,host,expected.isEmpty()?"/api/pair":"/api/status");
+                c.setRequestMethod("GET");c.setRequestProperty("X-Sauna-Key",secret);
+                int code=c.getResponseCode();
+                if(code==403)error="Код недействителен. Привяжите заново";
+                else if(code==200){
+                    JSONObject j=new JSONObject(readResponse(c));
+                    if(validStatus(j,expected)&&(!expected.isEmpty()||validKey(j.optString("key"))))result=j;
+                }
+            }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
+            if(result==null&&!expected.isEmpty()&&version>=22)try{
+                RemoteLink.Reply reply=remoteLink.rpc(secret,"status");
+                if(reply.code==200&&validStatus(reply.json,expected)&&reply.json.optInt("version")>=22){
+                    result=reply.json;online=true;
+                }
+            }catch(Exception ignored){}
+            if(result!=null&&!online)remoteLink.close();
+            final JSONObject r=result;final boolean internet=online;final String failure=error;
+            ui.post(()->{
+                busy=false;if(g!=generation){if(active)poll();return;}
+                sample=r;viaInternet=internet;status=r==null?failure:internet?"Подключено • Интернет":"Подключено • Wi-Fi / VPN";
+                if(r!=null){remoteInvitation=false;invitationRequest="";id=r.optString("id");key=r.optString("key",secret);boundVersion=r.optInt("version");prefs.edit().putString("ip",host).putString("key",key).putString("id",id).putInt("version",boundVersion).apply();}
+                if(r!=null&&expected.isEmpty())show(false);else refresh();
+            });
+        });
+    }
+    private boolean canControl(){return sample!=null&&!id.isEmpty()&&sample.optInt("version")>=21&&sample.optBoolean("outputs_locked");}
+    private void sendCommand(String endpoint,String form){
+        if(!canControl()||writing)return;
+        writing=true;refresh();
+        final boolean remote=viaInternet;final int version=boundVersion;
+        final int g=generation;final String host=ip,secret=key,expected=id;
+        worker.execute(()->{
+            String message="Нет ответа. Проверьте состояние контроллера.";
+            HttpURLConnection c=null;
+            try{
+                if(g!=generation)return;
+                int code;
+                if(remote){
+                    RemoteLink.Reply status=remoteLink.rpc(secret,"status");
+                    if(status.code!=200||!validStatus(status.json,expected))throw new java.io.IOException("identity");
+                    String challenge=status.json.optString("challenge");
+                    if(!validKey(challenge))throw new java.io.IOException("challenge");
+                    String cmd=endpoint.equals("/api/settings")?"settings":endpoint.equals("/api/test")?"test":"stop";
+                    String request=cmd+"|"+challenge;
+                    if(cmd.equals("settings")){
+                        String[] args=form.split("&");
+                        if(args.length!=4)throw new java.io.IOException("settings");
+                        for(String arg:args)request+="|"+arg.substring(arg.indexOf('=')+1);
+                    }
+                    if(g!=generation)return;
+                    code=remoteLink.rpc(secret,request).code;
+                }else{
+                    Network net=localNetwork();
+                    if(version>=22&&!verifyLocal(net,host,expected))throw new java.io.IOException("identity");
+                    c=localConnection(net,host,endpoint);
+                    c.setRequestMethod("POST");c.setRequestProperty("X-Sauna-Key",secret);
+                    c.setRequestProperty("X-Sauna-Id",expected);
+                    c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
+                    c.setDoOutput(true);
+                    byte[] data=form.getBytes(StandardCharsets.UTF_8);
+                    c.setFixedLengthStreamingMode(data.length);
+                    try(java.io.OutputStream out=c.getOutputStream()){out.write(data);}
+                    code=c.getResponseCode();
+                }
+                if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":endpoint.equals("/api/test")?"Тест связи принят (15 секунд)":"Стоп принят";
+                else if(code==409)message="Уставка изменилась на контроллере. Откройте настройки снова.";
+                else if(code==403)message="Доступ устарел. Привяжите контроллер снова.";
+                else if(code==400)message="Недопустимые параметры";
+                else if(code==500)message="Контроллер не подтвердил сохранение";
+            }catch(Exception ignored){}finally{
+                if(c!=null)c.disconnect();
+                final String result=message;
+                ui.post(()->{writing=false;if(g==generation){sample=null;status="Обновление…";refresh();Toast.makeText(this,result,Toast.LENGTH_LONG).show();}if(active)poll();});
+            }
+        });
+    }
+    private void editSettings(){
+        if(!canControl())return;
+        double baseT=sample.optDouble("target",Double.NaN),baseH=sample.optDouble("hysteresis",Double.NaN);
+        if(!Double.isFinite(baseT)||!Double.isFinite(baseH))return;
+        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(22),dp(10),dp(22),dp(10));
+        label(form,"Уставка, °C (30–120)",15,TEXT,true,2);
+        EditText t=new EditText(this);t.setInputType(2);t.setSingleLine(true);t.setText(String.format(Locale.US,"%.0f",baseT));form.addView(t);
+        label(form,"Гистерезис, °C (0,5–10)",15,TEXT,true,2);
+        EditText h=new EditText(this);h.setInputType(8194);h.setSingleLine(true);h.setText(String.format(Locale.US,"%.1f",baseH));form.addView(h);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Температура").setView(form).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                double a=Double.parseDouble(t.getText().toString().trim()),b=Double.parseDouble(h.getText().toString().trim().replace(',','.'));
+                if(!Double.isFinite(a)||a<30||a>120||a!=Math.rint(a)){t.setError("30–120, целое число");return;}
+                if(!Double.isFinite(b)||b<0.5||b>10||2*b!=Math.rint(2*b)){h.setError("0,5–10, шаг 0,5");return;}
+                if(!canControl()||writing){Toast.makeText(this,"Дождитесь связи с контроллером",Toast.LENGTH_SHORT).show();return;}
+                sendCommand("/api/settings",String.format(Locale.US,"target=%.0f&hysteresis=%.1f&base_target=%.1f&base_hysteresis=%.1f",a,b,baseT,baseH));
+                dialog.dismiss();
+            }catch(NumberFormatException e){t.setError("Проверьте числа");}
+        }));
+        dialog.show();
+    }
+    private String sensorsReport(){
+        if(sample==null||sample.optInt("version")<21)return "Нет свежей диагностики";
+        StringBuilder b=new StringBuilder();
+        int ts=sample.optInt("temp_source"),hs=sample.optInt("humidity_source");
+        b.append("Источник температуры: ").append(ts==1?"DS18B20":ts==2?"DHT22":"нет").append("\n");
+        b.append("Источник влажности: ").append(sample.optBoolean("humidity_choice")?"требуется выбор":hs==1?"DHT22":hs==2?"I²C":"нет").append("\n\n");
+        b.append("DS18B20: ").append(sample.optInt("ds_count")).append(" • ").append(number("ds_temp","°C")).append("\n");
+        b.append("AM2302 / DHT22: ").append(sample.optBoolean("dht_present")?number("dht_temp","°C")+" / "+number("dht_humidity","%"):"не обнаружен").append("\n");
+        String[] codes={"sht44","sht45","bme76","bme77"},names={"SHT3x 0x44","SHT3x 0x45","BME280 0x76","BME280 0x77"};
+        for(int i=0;i<codes.length;i++)b.append(names[i]).append(": ").append(sample.optBoolean(codes[i]+"_present")?number(codes[i]+"_temp","°C")+" / "+number(codes[i]+"_humidity","%"):"нет").append("\n");
+        b.append("MCP23017: ").append(sample.optBoolean("mcp_fault")?"ошибка":sample.optBoolean("mcp_present")?"обнаружен":"не обнаружен");
+        return b.toString();
+    }
+    private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    private TextView text(String s,int sp,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
+    private TextView label(LinearLayout b,String s,int sp,int color,boolean bold,int bottom){TextView t=text(s,sp,color,bold);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(bottom);b.addView(t,lp);return t;}
+    private LinearLayout card(String title){LinearLayout c=new LinearLayout(this);c.setOrientation(1);c.setPadding(dp(18),dp(16),dp(18),dp(16));c.setBackground(bg(PANEL,16));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(12);body.addView(c,lp);label(c,title,17,TEXT,true,12);return c;}
+    private Button button(String s,boolean enabled,View.OnClickListener l){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setEnabled(enabled);b.setOnClickListener(l);return b;}
+    private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(42));box.addView(r);return b;}
+    private void show(boolean s){
+        settings=s;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
+        root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);root.setPadding(dp(20),dp(35),dp(20),dp(16));root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(20)+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),dp(20)+i.getSystemWindowInsetRight(),dp(12)+i.getSystemWindowInsetBottom());return i;});
+        setContentView(root);root.requestApplyInsets();
+        label(root,"САУНА  /  0.2.1",13,ACCENT,true,4);label(root,s?"Настройки":"Запуск и контроль",26,TEXT,true,8);
+        connection=label(root,status,14,MUTED,false,16);
+        ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
+        if(s){
+            LinearLayout d=card("Контроллер");device=row(d,"Идентификатор");address=row(d,"Адрес");
+            d.addView(button("Сканировать QR 2 для входа",true,v->scan()));
+            d.addView(button("Вставить текст QR 2",true,v->manual()));
+            d.addView(button("Удалить привязку",true,v->{generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
+            LinearLayout c=card("Параметры контроллера");target=row(c,"Уставка");hyst=row(c,"Гистерезис");editButton=button("Изменить температуру",false,v->editSettings());c.addView(editButton);
+            LinearLayout diagnostic=card("Диагностика датчиков");sensorsText=label(diagnostic,"",14,TEXT,false,0);
+        }else{
+            if(id.isEmpty())body.addView(button("Сканировать QR 2 для входа",true,v->scan()));
+            LinearLayout c=card("Состояние");temp=row(c,"Температура");humid=row(c,"Влажность");target=row(c,"Уставка");heat=row(c,"Нагрев");warning=label(c,"",13,MUTED,false,0);
+            LinearLayout control=card("Управление");testButton=button("Тест связи",false,v->sendCommand("/api/test",""));control.addView(testButton);stopButton=button("Стоп",false,v->sendCommand("/api/stop",""));control.addView(stopButton);testStatus=label(control,"",13,MUTED,false,4);label(control,"Силовые выходы заблокированы",13,MUTED,false,0);
+        }
+        root.addView(button(s?"Контроль":"Настройки",true,v->show(!settings)),new LinearLayout.LayoutParams(-1,dp(54)));refresh();
+    }
+    private String number(String name,String unit){if(sample==null||sample.isNull(name))return "— "+unit;double d=sample.optDouble(name,Double.NaN);return Double.isFinite(d)?String.format(Locale.getDefault(),"%.1f %s",d,unit):"— "+unit;}
+    private void put(TextView v,String s){if(v!=null)v.setText(s);}
+    private void refresh(){
+        put(connection,status);put(temp,number("temperature","°C"));put(humid,number("humidity","%"));put(target,number("target","°C"));put(hyst,number("hysteresis","°C"));
+        boolean enabled=canControl()&&!writing;
+        if(editButton!=null)editButton.setEnabled(enabled);
+        if(testButton!=null)testButton.setEnabled(enabled&&!sample.optBoolean("test"));
+        if(stopButton!=null)stopButton.setEnabled(enabled);
+        put(testStatus,sample!=null&&sample.optBoolean("test")?"Тест связи активен":"Тест связи выключен");
+        put(sensorsText,sensorsReport());
+        put(heat,"Заблокирован");put(device,id.isEmpty()?"Не задан":id);put(address,ip.isEmpty()?"Не подключён":ip);
+        put(warning,sample==null?"Нет свежих данных":sample.optBoolean("fault")?"Авария контроллера":sample.isNull("temperature")?"Датчик температуры не найден / нет данных":"Показания обновляются");
     }
 }
