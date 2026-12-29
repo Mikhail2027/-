@@ -4,13 +4,14 @@ android {
     namespace 'ru.saunacontrol.sizetest'
     compileSdk 35
     defaultConfig {
-        applicationId 'ru.saunacontrol.sizetest'
+        applicationId 'ru.saunacontrol.v021'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1-size-test'
+        versionCode 25
+        versionName '0.2.1'
     }
     buildTypes {
+        debug { minifyEnabled true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') }
         release { minifyEnabled true }
     }
     compileOptions {
@@ -18,3 +19,4 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+dependencies { implementation 'com.google.zxing:core:3.5.3' }
