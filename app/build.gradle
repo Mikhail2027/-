@@ -4,11 +4,11 @@ android {
     namespace 'ru.saunacontrol.sizetest'
     compileSdk 35
     defaultConfig {
-        applicationId 'ru.saunacontrol.sizetest'
+        applicationId 'ru.saunacontrol.lan'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1-size-test'
+        versionCode 16
+        versionName '0.2-rc16-lan'
     }
     buildTypes {
         release { minifyEnabled true }
