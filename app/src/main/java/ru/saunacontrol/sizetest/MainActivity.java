@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     private String invitationRequest="";
     private final RemoteLink remoteLink=new RemoteLink();
     private Button editButton, testButton, stopButton;
-    private TextView testStatus, sensorsText, usersText, slotText;
+    private TextView testStatus, sensorsText, usersText, slotText, systemText;
     private String ip="", key="", id="", status="Не привязан";
     private JSONObject sample;
     private SharedPreferences prefs;
@@ -318,10 +318,26 @@ public class MainActivity extends Activity {
     private Button button(String s,boolean enabled,View.OnClickListener l){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setEnabled(enabled);b.setOnClickListener(l);return b;}
     private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(42));box.addView(r);return b;}
     private void show(boolean s){
-        settings=s;usersText=slotText=null;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
+        settings=s;usersText=slotText=systemText=null;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);root.setPadding(dp(20),dp(35),dp(20),dp(16));root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(20)+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),dp(20)+i.getSystemWindowInsetRight(),dp(12)+i.getSystemWindowInsetBottom());return i;});
         setContentView(root);root.requestApplyInsets();
-        label(root,"САУНА  /  0.2.3",13,ACCENT,true,4);label(root,s?"Настройки":"Запуск и контроль",26,TEXT,true,8);
+        LinearLayout brand=new LinearLayout(this);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView emblem=new ImageView(this);
+        emblem.setImageResource(R.drawable.sauna_emblem);
+        emblem.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        emblem.setContentDescription("Логотип сауны");
+        emblem.setBackground(bg(0xff210b05,12));
+        emblem.setClipToOutline(true);
+        LinearLayout.LayoutParams logoParams=new LinearLayout.LayoutParams(dp(54),dp(54));
+        logoParams.rightMargin=dp(12);
+        brand.addView(emblem,logoParams);
+        LinearLayout titles=new LinearLayout(this);titles.setOrientation(1);
+        label(titles,"САУНА  /  0.2.4",13,ACCENT,true,3);
+        label(titles,s?"Настройки":"Запуск и контроль",23,TEXT,true,0);
+        brand.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams brandParams=new LinearLayout.LayoutParams(-1,-2);brandParams.bottomMargin=dp(12);
+        root.addView(brand,brandParams);
         connection=label(root,status,14,MUTED,false,16);
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
@@ -330,6 +346,7 @@ public class MainActivity extends Activity {
             d.addView(button("Вставить текст QR 2",true,v->manual()));
             d.addView(button("Удалить вход на телефоне",true,v->{generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
             LinearLayout c=card("Параметры контроллера");target=row(c,"Уставка");hyst=row(c,"Гистерезис");editButton=button("Изменить температуру",false,v->editSettings());c.addView(editButton);
+            LinearLayout health=card("Состояние контроллера");systemText=label(health,"Нет данных",14,TEXT,false,0);
             LinearLayout diagnostic=card("Диагностика датчиков");sensorsText=label(diagnostic,"",14,TEXT,false,0);
         }else{
             if(id.isEmpty())body.addView(button("Сканировать QR 2 для входа",true,v->scan()));
@@ -348,6 +365,14 @@ public class MainActivity extends Activity {
         if(stopButton!=null)stopButton.setEnabled(enabled);
         put(testStatus,sample!=null&&sample.optBoolean("test")?"Тест связи активен":"Тест связи выключен");
         put(sensorsText,sensorsReport());
+        if(systemText!=null){
+            if(sample==null||!sample.has("uptime_s"))systemText.setText("Требуется прошивка с диагностикой");
+            else {
+                long seconds=sample.optLong("uptime_s",0);
+                String wifi=sample.optInt("wifi_rssi",0)==0?"нет данных":sample.optInt("wifi_rssi")+" дБм";
+                systemText.setText("Время работы: "+(seconds/3600)+" ч "+((seconds%3600)/60)+" мин\nСвободная память: "+(sample.optLong("heap_free",0)/1024)+" КБ\nСигнал Wi-Fi: "+wifi);
+            }
+        }
         put(heat,"Заблокирован");put(device,id.isEmpty()?"Не задан":id);put(address,ip.isEmpty()?"Не подключён":ip);
         put(warning,sample==null?"Нет свежих данных":sample.optBoolean("fault")?"Авария контроллера":sample.isNull("temperature")?"Датчик температуры не найден / нет данных":"Показания обновляются");
     }
