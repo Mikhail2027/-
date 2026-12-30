@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     private String invitationRequest="";
     private final RemoteLink remoteLink=new RemoteLink();
     private Button editButton, testButton, stopButton;
-    private TextView testStatus, sensorsText, usersText, slotText, systemText;
+    private TextView testStatus, sensorsText, usersText, slotText, systemText, benchText;
     private String ip="", key="", id="", status="Не привязан";
     private JSONObject sample;
     private SharedPreferences prefs;
@@ -318,7 +318,7 @@ public class MainActivity extends Activity {
     private Button button(String s,boolean enabled,View.OnClickListener l){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setEnabled(enabled);b.setOnClickListener(l);return b;}
     private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(42));box.addView(r);return b;}
     private void show(boolean s){
-        settings=s;usersText=slotText=systemText=null;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
+        settings=s;benchText=null;usersText=slotText=systemText=null;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);root.setPadding(dp(20),dp(35),dp(20),dp(16));root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(20)+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),dp(20)+i.getSystemWindowInsetRight(),dp(12)+i.getSystemWindowInsetBottom());return i;});
         setContentView(root);root.requestApplyInsets();
         LinearLayout brand=new LinearLayout(this);
@@ -333,7 +333,7 @@ public class MainActivity extends Activity {
         logoParams.rightMargin=dp(12);
         brand.addView(emblem,logoParams);
         LinearLayout titles=new LinearLayout(this);titles.setOrientation(1);
-        label(titles,"САУНА  /  0.2.4",13,ACCENT,true,3);
+        label(titles,"САУНА  /  0.2.8",13,ACCENT,true,3);
         label(titles,s?"Настройки":"Запуск и контроль",23,TEXT,true,0);
         brand.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams brandParams=new LinearLayout.LayoutParams(-1,-2);brandParams.bottomMargin=dp(12);
@@ -351,12 +351,28 @@ public class MainActivity extends Activity {
         }else{
             if(id.isEmpty())body.addView(button("Сканировать QR 2 для входа",true,v->scan()));
             LinearLayout c=card("Состояние");usersText=row(c,"В сети / привязано");temp=row(c,"Температура");humid=row(c,"Влажность");target=row(c,"Уставка");heat=row(c,"Нагрев");warning=label(c,"",13,MUTED,false,0);
+            LinearLayout bench=card("Стенд MCP23017");benchText=label(bench,"Нет свежих данных",14,TEXT,false,0);
             LinearLayout control=card("Управление");testButton=button("Тест связи",false,v->sendCommand("/api/test",""));control.addView(testButton);stopButton=button("Стоп",false,v->sendCommand("/api/stop",""));control.addView(stopButton);testStatus=label(control,"",13,MUTED,false,4);label(control,"Силовые выходы заблокированы",13,MUTED,false,0);
         }
         root.addView(button(s?"Контроль":"Настройки",true,v->show(!settings)),new LinearLayout.LayoutParams(-1,dp(54)));refresh();
     }
     private String number(String name,String unit){if(sample==null||sample.isNull(name))return "— "+unit;double d=sample.optDouble(name,Double.NaN);return Double.isFinite(d)?String.format(Locale.getDefault(),"%.1f %s",d,unit):"— "+unit;}
     private void put(TextView v,String s){if(v!=null)v.setText(s);}
+    private String benchReport(){
+        if(sample==null||!sample.has("bench_mask"))return "Нет свежих данных стенда 0.2.8";
+        boolean fault=sample.optBoolean("mcp_fault"), found=sample.optBoolean("mcp_present");
+        long seconds=sample.optLong("remaining_s"), total=sample.optLong("heat_s");
+        StringBuilder b=new StringBuilder("Цикл: ").append(sample.optBoolean("bench_armed")?"активен":sample.optBoolean("session_finished")?"завершён":"остановлен");
+        b.append("\nОсталось: ").append(String.format(Locale.ROOT,"%d:%02d",seconds/60,seconds%60));
+        b.append("\nЗапрос тепла: ").append(sample.optBoolean("bench_heat")?"да":"нет");
+        b.append("\nНаработка запроса: ").append(total/3600).append(" ч ").append(total%3600/60).append(" мин ").append(total%60).append(" с");
+        if(fault||!found){b.append("\nMCP: ").append(fault?"ошибка":"не обнаружен").append("\nФизическое состояние неизвестно");if(sample.optBoolean("off_confirmed"))b.append("\nНулевой регистр подтверждён");return b.toString();}
+        int mask=sample.optInt("bench_mask",0);
+        b.append("\nКоманды GPA0–5: ");
+        for(int i=0;i<6;i++)b.append(i==0?"":" / ").append((mask&(1<<i))!=0?"1":"0");
+        b.append("\nБез обратной связи по напряжению");
+        return b.toString();
+    }
     private void refresh(){
         put(connection,status);put(usersText,sample!=null&&sample.optInt("version")>=27?sample.optInt("online")+" / "+sample.optInt("users"):"—");put(slotText,sample!=null&&sample.optInt("user_slot")>0?"№ "+sample.optInt("user_slot"):"—");put(temp,number("temperature","°C"));put(humid,number("humidity","%"));put(target,number("target","°C"));put(hyst,number("hysteresis","°C"));
         boolean enabled=canControl()&&!writing;
@@ -373,7 +389,7 @@ public class MainActivity extends Activity {
                 systemText.setText("Время работы: "+(seconds/3600)+" ч "+((seconds%3600)/60)+" мин\nСвободная память: "+(sample.optLong("heap_free",0)/1024)+" КБ\nСигнал Wi-Fi: "+wifi);
             }
         }
-        put(heat,"Заблокирован");put(device,id.isEmpty()?"Не задан":id);put(address,ip.isEmpty()?"Не подключён":ip);
+        put(benchText,benchReport());put(heat,"Силовой заблокирован");put(device,id.isEmpty()?"Не задан":id);put(address,ip.isEmpty()?"Не подключён":ip);
         put(warning,sample==null?"Нет свежих данных":sample.optBoolean("fault")?"Авария контроллера":sample.isNull("temperature")?"Датчик температуры не найден / нет данных":"Показания обновляются");
     }
 }
