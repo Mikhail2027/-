@@ -1,8 +1,8 @@
-name: Build Sauna 0.2.3 APK
+name: Build Sauna 0.2.4 APK
 on:
   workflow_dispatch:
   push:
-    branches: [sauna-0.2.3]
+    branches: [sauna-0.2.4-diag]
 permissions:
   contents: write
 jobs:
@@ -22,17 +22,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Restore icon resources
+        run: |
+          base64 -d app/src/main/res/drawable-nodpi/sauna_emblem.webp.b64 > app/src/main/res/drawable-nodpi/sauna_emblem.webp
+          base64 -d app/src/main/res/drawable-nodpi/sauna_launcher_art.webp.b64 > app/src/main/res/drawable-nodpi/sauna_launcher_art.webp
       - run: gradle --no-daemon assembleDebug
       - name: Record APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.3.apk
-          sha256sum sauna-0.2.3.apk > APK-SHA256.txt
-          stat -c %s sauna-0.2.3.apk > APK-size.txt
+          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.4.apk
+          sha256sum sauna-0.2.4.apk > APK-SHA256.txt
+          stat -c %s sauna-0.2.4.apk > APK-size.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sauna-0.2.3
+          name: sauna-0.2.4
           path: |
-            sauna-0.2.3.apk
+            sauna-0.2.4.apk
             APK-SHA256.txt
             APK-size.txt
           if-no-files-found: error
@@ -40,4 +44,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.2.3 sauna-0.2.3.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.3 — тест связи" --notes "Android APK. Одноразовая привязка QR по мобильному интернету. Только испытания, силовые выходы заблокированы." --prerelease
+          gh release create v0.2.4-diag sauna-0.2.4.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.4 — тест связи" --notes "Android APK. Одноразовая привязка QR по мобильному интернету. Только испытания, силовые выходы заблокированы." --prerelease
