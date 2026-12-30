@@ -26,6 +26,7 @@ jobs:
         run: |
           base64 -d app/src/main/res/drawable-nodpi/sauna_emblem.webp.b64 > app/src/main/res/drawable-nodpi/sauna_emblem.webp
           base64 -d app/src/main/res/drawable-nodpi/sauna_launcher_art.webp.b64 > app/src/main/res/drawable-nodpi/sauna_launcher_art.webp
+          rm app/src/main/res/drawable-nodpi/sauna_emblem.webp.b64 app/src/main/res/drawable-nodpi/sauna_launcher_art.webp.b64
       - run: gradle --no-daemon assembleDebug
       - name: Record APK
         run: |
