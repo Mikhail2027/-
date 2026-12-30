@@ -333,7 +333,7 @@ public class MainActivity extends Activity {
         logoParams.rightMargin=dp(12);
         brand.addView(emblem,logoParams);
         LinearLayout titles=new LinearLayout(this);titles.setOrientation(1);
-        label(titles,"САУНА  /  0.2.8",13,ACCENT,true,3);
+        label(titles,"САУНА  /  0.2.9",13,ACCENT,true,3);
         label(titles,s?"Настройки":"Запуск и контроль",23,TEXT,true,0);
         brand.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams brandParams=new LinearLayout.LayoutParams(-1,-2);brandParams.bottomMargin=dp(12);
