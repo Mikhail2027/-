@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
-    <application android:allowBackup="false" android:label="Сауна — 0.2.3" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="true">
+    <application android:allowBackup="false" android:label="Сауна" android:icon="@mipmap/sauna_launcher" android:roundIcon="@mipmap/sauna_launcher" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
