@@ -33,7 +33,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final int BACK=0xff11161b, PANEL=0xff252e35, TEXT=0xfff4f1e8, MUTED=0xffb5bebf, ACCENT=0xffe8b36e;
+    private static final int BACK=0xff19100c, PANEL=0xff312119, TEXT=0xfff4f1e8, MUTED=0xffd7bda5, ACCENT=0xffffbd73;
     private LinearLayout root, body;
     private TextView connection, temp, humid, target, heat, device, address, hyst, warning;
     private boolean settings, active, busy;
@@ -43,14 +43,14 @@ public class MainActivity extends Activity {
     private boolean remoteInvitation;
     private String invitationRequest="";
     private final RemoteLink remoteLink=new RemoteLink();
-    private Button editButton, testButton, stopButton;
-    private TextView testStatus, sensorsText, usersText, slotText, systemText, benchText;
+    private Button editButton, stopButton;
+    private TextView usersText, slotText;
     private String ip="", key="", id="", status="Не привязан";
     private JSONObject sample;
     private SharedPreferences prefs;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private final Runnable tick=new Runnable(){public void run(){if(active){poll();ui.postDelayed(this,2500);}}};
+    private final Runnable tick=new Runnable(){public void run(){if(active){if(!id.isEmpty())Watch.check(MainActivity.this);refresh();poll();ui.postDelayed(this,2500);}}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         prefs=getSharedPreferences("local_pair",MODE_PRIVATE);
@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
             startActivity(new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));return;
         }
-        Watch.event(this,10,"Пробное уведомление телефона • без команды контроллеру");
+        startWatch();
     }
     private void scan(){
         if(checkSelfPermission(android.Manifest.permission.CAMERA)!=0){
@@ -161,7 +161,7 @@ public class MainActivity extends Activity {
         final boolean mobile="SAUNA021".equals(parts[0]);
         new AlertDialog.Builder(this).setTitle("Привязать контроллер?")
             .setMessage(mobile?"Одноразовый вход через Интернет. Wi-Fi телефона не требуется. Для версии контроллера 0.2.3 каждый телефон получает отдельную привязку.":parts[1]+" • Подключение в доверенной сети Wi-Fi.")
-            .setPositiveButton("Привязать",(d,w)->{stopWatch();Watch.reset();generation++;remoteInvitation=mobile;invitationRequest=mobile?RemoteLink.fresh():"";ip=parts[1];key=parts[2];id="";boundVersion=0;sample=null;status="Проверка кода…";refresh();poll();})
+            .setPositiveButton("Привязать",(d,w)->{stopWatch();Watch.reset();prefs.edit().remove("history").apply();generation++;remoteInvitation=mobile;invitationRequest=mobile?RemoteLink.fresh():"";ip=parts[1];key=parts[2];id="";boundVersion=0;sample=null;status="Проверка кода…";refresh();poll();})
             .setNegativeButton("Отмена",null).show();
     }
     private void manual(){
@@ -169,8 +169,8 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Вставьте текст второго QR").setView(e)
             .setNegativeButton("Отмена",null).setPositiveButton("Далее",(d,w)->parse(e.getText().toString())).show();
     }
-    private Network localNetwork(){
-        ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+    private static Network localNetwork(android.content.Context ctx){
+        ConnectivityManager cm=(ConnectivityManager)ctx.getSystemService(CONNECTIVITY_SERVICE);
         if(cm==null)return null;
         Network current=cm.getActiveNetwork();
         NetworkCapabilities cap=current==null?null:cm.getNetworkCapabilities(current);
@@ -188,18 +188,29 @@ public class MainActivity extends Activity {
             return new String(out.toByteArray(),StandardCharsets.UTF_8);
         }
     }
-    private HttpURLConnection localConnection(Network net,String host,String path)throws Exception{
+    private static HttpURLConnection localConnection(Network net,String host,String path)throws Exception{
         if(net==null)throw new java.io.IOException("Wi-Fi unavailable");
         HttpURLConnection c=(HttpURLConnection)net.openConnection(new URL("http://"+host+path));
         c.setConnectTimeout(1400);c.setReadTimeout(1800);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
         return c;
     }
-    private boolean verifyLocal(Network net,String host,String expected)throws Exception{
+    private static boolean verifyLocal(Network net,String host,String expected)throws Exception{
         HttpURLConnection c=localConnection(net,host,"/api/identity");
         try{return c.getResponseCode()==200&&expected.equals(readResponse(c));}finally{c.disconnect();}
     }
-    private boolean validStatus(JSONObject j,String expected)throws Exception{
+    private static boolean validStatus(JSONObject j,String expected)throws Exception{
         String other=j.getString("id");return j.getInt("protocol")==1&&other.matches("CYD-[0-9A-F]{12}")&&(expected.isEmpty()||expected.equals(other));
+    }
+    static JSONObject lan(android.content.Context c,String host,String key,String id){
+        HttpURLConnection conn=null;
+        try{
+            Network net=localNetwork(c);
+            if(!privateIp(host)||net==null||!verifyLocal(net,host,id))return null;
+            conn=localConnection(net,host,"/api/status");conn.setRequestProperty("X-Sauna-Key",key);
+            JSONObject j=new JSONObject(readResponse(conn));
+            if(validStatus(j,id))return j;
+        }catch(Exception ignored){}finally{if(conn!=null)conn.disconnect();}
+        return null;
     }
     private void poll(){
         if(!active||busy||writing||ip.isEmpty()||!validKey(key))return;
@@ -208,7 +219,7 @@ public class MainActivity extends Activity {
         worker.execute(()->{
             JSONObject result=null;boolean online=false;String error=expected.isEmpty()?(pairRemote?"Ожидание QR 2 • проверьте Интернет контроллера и повторите сканирование при истечении кода":"Для первой привязки подключитесь к Wi-Fi контроллера"):"Нет связи • проверьте ИНТ на контроллере";
             HttpURLConnection c=null;
-            Network net=null;try{net=localNetwork();}catch(RuntimeException ignored){}
+            Network net=null;try{net=localNetwork(this);}catch(RuntimeException ignored){}
             if(pairRemote)try{
                 RemoteLink.Reply reply=remoteLink.rpc("pair:"+secret,"pair",pairRid);
                 if(reply.code==200&&validStatus(reply.json,"")&&validKey(reply.json.optString("key"))&&reply.json.optInt("version")>=25){result=reply.json;online=true;}
@@ -235,7 +246,7 @@ public class MainActivity extends Activity {
             ui.post(()->{
                 busy=false;if(g!=generation){if(active)poll();return;}
                 if(active&&(!expected.isEmpty()||r!=null))Watch.observe(this,r);sample=r;viaInternet=internet;status=r==null?failure:internet?"Подключено • Интернет":"Подключено • Wi-Fi / VPN";
-                if(r!=null){remoteInvitation=false;invitationRequest="";id=r.optString("id");key=r.optString("key",secret);boundVersion=r.optInt("version");prefs.edit().putString("ip",host).putString("key",key).putString("id",id).putInt("version",boundVersion).apply();}
+                if(r!=null&&expected.isEmpty()){remoteInvitation=false;invitationRequest="";id=r.optString("id");key=r.optString("key",secret);boundVersion=r.optInt("version");prefs.edit().putString("ip",host).putString("key",key).putString("id",id).putInt("version",boundVersion).apply();}
                 if(r!=null&&expected.isEmpty())show(false);else refresh();
             });
         });
@@ -257,7 +268,7 @@ public class MainActivity extends Activity {
                     if(status.code!=200||!validStatus(status.json,expected))throw new java.io.IOException("identity");
                     String challenge=status.json.optString("challenge");
                     if(!validKey(challenge))throw new java.io.IOException("challenge");
-                    String cmd=endpoint.equals("/api/settings")?"settings":endpoint.equals("/api/test")?"test":"stop";
+                    String cmd=endpoint.equals("/api/settings")?"settings":"stop";
                     String request=cmd+"|"+challenge;
                     if(cmd.equals("settings")){
                         String[] args=form.split("&");
@@ -267,7 +278,7 @@ public class MainActivity extends Activity {
                     if(g!=generation)return;
                     code=remoteLink.rpc(secret,request).code;
                 }else{
-                    Network net=localNetwork();
+                    Network net=localNetwork(this);
                     if(version>=22&&!verifyLocal(net,host,expected))throw new java.io.IOException("identity");
                     c=localConnection(net,host,endpoint);
                     c.setRequestMethod("POST");c.setRequestProperty("X-Sauna-Key",secret);
@@ -279,7 +290,7 @@ public class MainActivity extends Activity {
                     try(java.io.OutputStream out=c.getOutputStream()){out.write(data);}
                     code=c.getResponseCode();
                 }
-                if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":endpoint.equals("/api/test")?"Тест связи принят (15 секунд)":"Стоп принят";
+                if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":"Стоп принят";
                 else if(code==409)message="Уставка изменилась на контроллере. Откройте настройки снова.";
                 else if(code==403)message="Доступ устарел. Привяжите контроллер снова.";
                 else if(code==400)message="Недопустимые параметры";
@@ -330,62 +341,89 @@ public class MainActivity extends Activity {
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     private TextView text(String s,int sp,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private TextView label(LinearLayout b,String s,int sp,int color,boolean bold,int bottom){TextView t=text(s,sp,color,bold);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(bottom);b.addView(t,lp);return t;}
-    private LinearLayout card(String title){LinearLayout c=new LinearLayout(this);c.setOrientation(1);c.setPadding(dp(18),dp(16),dp(18),dp(16));c.setBackground(bg(PANEL,16));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(12);body.addView(c,lp);label(c,title,17,TEXT,true,12);return c;}
-    private Button button(String s,boolean enabled,View.OnClickListener l){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setEnabled(enabled);b.setOnClickListener(l);return b;}
-    private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(42));box.addView(r);return b;}
+    private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(32));box.addView(r);return b;}
+    private Button monitor;
+    private TextView clock,last;
+    private void startWatch(){
+        if(id.isEmpty()||sample==null){Toast.makeText(this,"Дождитесь связи с контроллером",Toast.LENGTH_LONG).show();return;}
+        try{startForegroundService(new android.content.Intent(this,Watch.class));}
+        catch(RuntimeException e){Toast.makeText(this,"Android не разрешил фоновое наблюдение",Toast.LENGTH_LONG).show();}
+        ui.postDelayed(this::refresh,450);
+    }
+    private Button button(String title,boolean on,View.OnClickListener listener){
+        Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextSize(15);b.setEnabled(on);b.setOnClickListener(listener);
+        b.setPadding(dp(8),dp(4),dp(8),dp(4));b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
+        b.setTextColor(new android.content.res.ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},new int[]{0xffb29b86,TEXT}));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),bg(title.equals("Стоп")?0xff903f30:0xff503527,14),null));
+        return b;
+    }
+    private LinearLayout card(String title){
+        LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(dp(16),dp(12),dp(16),dp(12));
+        GradientDrawable g=bg(PANEL,19);g.setStroke(dp(1),0xff53392b);box.setBackground(g);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);body.addView(box,lp);
+        if(!title.isEmpty())label(box,title,14,ACCENT,true,6);
+        return box;
+    }
+    private void pair(LinearLayout box,View a,View b){
+        LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,-2,1);l.rightMargin=dp(8);
+        r.addView(a,l);r.addView(b,new LinearLayout.LayoutParams(0,-2,1));box.addView(r);
+    }
+    private void info(String title,String msg){
+        ScrollView scroll=new ScrollView(this);TextView t=text(msg,15,TEXT,false);t.setPadding(dp(22),dp(12),dp(22),dp(12));scroll.addView(t);
+        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Закрыть",null).show();
+    }
+    private void journal(){info("Последние события",prefs.getString("history","Событий пока нет"));}
+    private void removePair(){
+        new AlertDialog.Builder(this).setTitle("Удалить вход и журнал на телефоне?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
+            stopWatch();Watch.reset();generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();show(false);
+        }).show();
+    }
     private void show(boolean s){
-        settings=s;benchText=null;usersText=slotText=systemText=null;temp=humid=target=heat=device=address=hyst=warning=testStatus=sensorsText=null;editButton=testButton=stopButton=null;
-        root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);root.setPadding(dp(20),dp(35),dp(20),dp(16));root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(20)+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),dp(20)+i.getSystemWindowInsetRight(),dp(12)+i.getSystemWindowInsetBottom());return i;});
+        settings=s;usersText=slotText=clock=last=temp=humid=target=heat=device=address=hyst=warning=null;editButton=stopButton=monitor=null;
+        root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);
+        root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(16)+i.getSystemWindowInsetLeft(),dp(10)+i.getSystemWindowInsetTop(),dp(16)+i.getSystemWindowInsetRight(),dp(10)+i.getSystemWindowInsetBottom());return i;});
         setContentView(root);root.requestApplyInsets();
-        LinearLayout brand=new LinearLayout(this);
-        brand.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView emblem=new ImageView(this);
-        emblem.setImageResource(R.drawable.sauna_emblem);
-        emblem.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        emblem.setContentDescription("Логотип сауны");
-        emblem.setBackground(bg(0xff210b05,12));
-        emblem.setClipToOutline(true);
-        LinearLayout.LayoutParams logoParams=new LinearLayout.LayoutParams(dp(54),dp(54));
-        logoParams.rightMargin=dp(12);
-        brand.addView(emblem,logoParams);
-        LinearLayout titles=new LinearLayout(this);titles.setOrientation(1);
-        label(titles,"САУНА  /  0.2.10 • ТЕСТ",13,ACCENT,true,3);
-        label(titles,s?"Настройки":"Запуск и контроль",23,TEXT,true,0);
-        brand.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
-        LinearLayout.LayoutParams brandParams=new LinearLayout.LayoutParams(-1,-2);brandParams.bottomMargin=dp(12);
-        root.addView(brand,brandParams);
-        connection=label(root,status,14,MUTED,false,16);
+        LinearLayout brand=new LinearLayout(this);brand.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.sauna_emblem);logo.setBackground(bg(0xff210b05,13));logo.setClipToOutline(true);
+        brand.addView(logo,dp(48),dp(48));
+        LinearLayout title=new LinearLayout(this);title.setOrientation(1);title.setPadding(dp(12),0,0,0);
+        label(title,s?"Настройки":"Моя сауна",22,TEXT,true,0);
+        connection=label(title,status,13,MUTED,false,0);
+        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.11",12,ACCENT,false));
+        root.addView(brand);brand.setPadding(0,0,0,dp(12));
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
-            LinearLayout alerts=card("Оповещения");
-            alerts.addView(button("Проверить уведомление",true,v->checkNotice()));
-            alerts.addView(button("Наблюдать 15 минут",true,v->{
-                if(!Watch.enabled(this)){checkNotice();return;}
-                if(id.isEmpty()||sample==null){Toast.makeText(this,"Сначала подключитесь по QR 2",Toast.LENGTH_LONG).show();return;}
-                startForegroundService(new android.content.Intent(this,Watch.class));
-                Toast.makeText(this,"Сверните приложение для проверки через Интернет",Toast.LENGTH_LONG).show();
-            }));
-            alerts.addView(button("Остановить наблюдение",true,v->stopWatch()));
-            label(alerts,"В фоне нужен Интернет. Для проверки нажмите «Тест связи» на другом телефоне.",13,MUTED,false,6);
-            LinearLayout d=card("Контроллер");device=row(d,"Идентификатор");address=row(d,"Адрес");slotText=row(d,"Мой телефон");usersText=row(d,"В сети / привязано");
-            d.addView(button("Сканировать QR 2 для входа",true,v->scan()));
-            d.addView(button("Вставить текст QR 2",true,v->manual()));
-            d.addView(button("Удалить вход на телефоне",true,v->{stopWatch();Watch.reset();generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
-            LinearLayout c=card("Параметры контроллера");target=row(c,"Уставка");hyst=row(c,"Гистерезис");editButton=button("Изменить температуру",false,v->editSettings());c.addView(editButton);
-            LinearLayout health=card("Состояние контроллера");systemText=label(health,"Нет данных",14,TEXT,false,0);
-            LinearLayout diagnostic=card("Диагностика датчиков");sensorsText=label(diagnostic,"",14,TEXT,false,0);
+            LinearLayout c=card("КЛИМАТ");target=row(c,"Уставка");hyst=row(c,"Гистерезис");
+            editButton=button("Изменить температуру",false,v->editSettings());c.addView(editButton);
+            LinearLayout d=card("КОНТРОЛЛЕР");device=label(d,"",15,TEXT,true,2);address=label(d,"",14,MUTED,false,3);usersText=row(d,"В сети / всего");
+            pair(d,button("Сканировать",true,v->scan()),button("Ввести QR 2",true,v->manual()));
+            LinearLayout tools=card("СЕРВИС");
+            pair(tools,button("Диагностика",true,v->info("Контроллер",health()+"\\n\\n"+sensorsReport()+"\\n\\n"+benchReport())),button("Уведомления",true,v->{Watch.channels(this);startActivity(new android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,"sauna_events"));}));
+            if(!id.isEmpty())body.addView(button("Удалить вход",true,v->removePair()));
         }else{
-            if(id.isEmpty())body.addView(button("Сканировать QR 2 для входа",true,v->scan()));
-            LinearLayout c=card("Состояние");usersText=row(c,"В сети / привязано");temp=row(c,"Температура");humid=row(c,"Влажность");target=row(c,"Уставка");heat=row(c,"Нагрев");warning=label(c,"",13,MUTED,false,0);
-            LinearLayout bench=card("Стенд MCP23017");benchText=label(bench,"Нет свежих данных",14,TEXT,false,0);
-            LinearLayout control=card("Управление");testButton=button("Тест связи",false,v->sendCommand("/api/test",""));control.addView(testButton);stopButton=button("Стоп",false,v->sendCommand("/api/stop",""));control.addView(stopButton);testStatus=label(control,"",13,MUTED,false,4);label(control,"Силовые выходы заблокированы",13,MUTED,false,0);
+            LinearLayout hero=card("");hero.setBackground(new Timber());
+            label(hero,"ПАРНАЯ",13,ACCENT,true,0);
+            temp=label(hero,"",46,TEXT,true,2);temp.setTypeface(Typeface.SERIF,Typeface.BOLD);
+            target=text("",15,TEXT,false);humid=text("",15,TEXT,false);pair(hero,target,humid);
+            LinearLayout c=card("");clock=text("",16,TEXT,true);heat=text("",14,ACCENT,true);pair(c,clock,heat);
+            warning=label(c,"",14,MUTED,false,0);warning.setPadding(0,dp(7),0,0);
+            if(id.isEmpty())body.addView(button("Подключить по QR 2",true,v->scan()));
+            else{
+                LinearLayout alerts=card("ОПОВЕЩЕНИЯ");last=label(alerts,"",13,MUTED,false,9);last.setMaxLines(2);last.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                monitor=button("Наблюдать 2 ч",true,v->{if(Watch.until>0){stopWatch();ui.postDelayed(this::refresh,400);}else checkNotice();});
+                pair(alerts,monitor,button("Журнал",true,v->journal()));
+            }
         }
-        root.addView(button(s?"Контроль":"Настройки",true,v->show(!settings)),new LinearLayout.LayoutParams(-1,dp(54)));refresh();
+        LinearLayout nav=new LinearLayout(this);nav.setOrientation(1);nav.setPadding(0,dp(6),0,0);root.addView(nav);
+        stopButton=button("Стоп",false,v->sendCommand("/api/stop",""));
+        pair(nav,button(s?"Парная":"Настройки",true,v->show(!settings)),stopButton);refresh();
     }
+    @Override public void onBackPressed(){if(settings)show(false);else super.onBackPressed();}
     private String number(String name,String unit){if(sample==null||sample.isNull(name))return "— "+unit;double d=sample.optDouble(name,Double.NaN);return Double.isFinite(d)?String.format(Locale.getDefault(),"%.1f %s",d,unit):"— "+unit;}
     private void put(TextView v,String s){if(v!=null)v.setText(s);}
     private String benchReport(){
-        if(sample==null||!sample.has("bench_mask"))return "Нет свежих данных стенда 0.2.8";
+        if(sample==null||!sample.has("bench_mask"))return "Нет свежих данных";
         boolean fault=sample.optBoolean("mcp_fault"), found=sample.optBoolean("mcp_present");
         long seconds=sample.optLong("remaining_s"), total=sample.optLong("heat_s");
         StringBuilder b=new StringBuilder("Цикл: ").append(sample.optBoolean("bench_armed")?"активен":sample.optBoolean("session_finished")?"завершён":"остановлен");
@@ -399,23 +437,32 @@ public class MainActivity extends Activity {
         b.append("\nБез обратной связи по напряжению");
         return b.toString();
     }
+    private String health(){
+        if(sample==null)return "Нет свежих данных";
+        long m=sample.optLong("uptime_s")/60;
+        return "Телефон № "+sample.optInt("user_slot")+"   •   Wi-Fi "+sample.optInt("wifi_rssi")+" дБм\nРабота "+m/60+" ч "+m%60+" мин   •   "+sample.optLong("heap_free")/1024+" КБ свободно";
+    }
     private void refresh(){
-        put(connection,status);put(usersText,sample!=null&&sample.optInt("version")>=27?sample.optInt("online")+" / "+sample.optInt("users"):"—");put(slotText,sample!=null&&sample.optInt("user_slot")>0?"№ "+sample.optInt("user_slot"):"—");put(temp,number("temperature","°C"));put(humid,number("humidity","%"));put(target,number("target","°C"));put(hyst,number("hysteresis","°C"));
-        boolean enabled=canControl()&&!writing;
-        if(editButton!=null)editButton.setEnabled(enabled);
-        if(testButton!=null)testButton.setEnabled(enabled&&!sample.optBoolean("test"));
-        if(stopButton!=null)stopButton.setEnabled(enabled);
-        put(testStatus,sample!=null&&sample.optBoolean("test")?"Тест связи активен":"Тест связи выключен");
-        put(sensorsText,sensorsReport());
-        if(systemText!=null){
-            if(sample==null||!sample.has("uptime_s"))systemText.setText("Требуется прошивка с диагностикой");
-            else {
-                long seconds=sample.optLong("uptime_s",0);
-                String wifi=sample.optInt("wifi_rssi",0)==0?"нет данных":sample.optInt("wifi_rssi")+" дБм";
-                systemText.setText("Время работы: "+(seconds/3600)+" ч "+((seconds%3600)/60)+" мин\nСвободная память: "+(sample.optLong("heap_free",0)/1024)+" КБ\nСигнал Wi-Fi: "+wifi);
-            }
+        boolean ok=sample!=null;
+        put(connection,status);connection.setTextColor(ok?0xffa6d6aa:MUTED);
+        put(device,id.isEmpty()?"Не привязан":id);put(address,ip);
+        put(usersText,ok?sample.optInt("online")+" / "+sample.optInt("users"):"—");
+        put(temp,number("temperature","°C"));put(humid,"Влажность "+number("humidity","%"));put(target,(settings?"":"Цель ")+number("target","°C"));put(hyst,number("hysteresis","°C"));
+        if(editButton!=null)editButton.setEnabled(canControl()&&!writing);
+        stopButton.setEnabled(canControl()&&!writing);
+        if(settings)return;
+        long secs=ok?sample.optLong("remaining_s"):0;
+        put(clock,!ok?"Цикл —":sample.optBoolean("bench_armed")?String.format(Locale.ROOT,"%d:%02d",secs/60,secs%60):sample.optBoolean("session_finished")?"Завершён":"Остановлен");
+        put(heat,!ok?"Запрос —":sample.optBoolean("bench_heat")?"Запрос тепла":"Нет запроса");
+        boolean bad=ok&&(sample.isNull("ds_temp")||sample.optInt("ds_count")==0);
+        boolean mcp=ok&&(sample.optBoolean("mcp_fault")||!sample.optBoolean("mcp_present"));
+        boolean fault=ok&&sample.optBoolean("fault");
+        put(warning,!ok?"Нет свежих данных":(fault?"Авария  ·  ":"")+(bad?"DS18B20 — нет данных":"DS18B20 ✓")+(mcp?"  ·  Ошибка MCP":"")+"\nСиловые выходы заблокированы");
+        warning.setTextColor(fault||bad||mcp?0xffff967f:MUTED);
+        if(monitor!=null){
+            long left=Watch.until-android.os.SystemClock.elapsedRealtime();
+            monitor.setText(left>0?"Выкл. • "+((left+59999)/60000)+" мин":"Наблюдать 2 ч");
+            put(last,!Watch.enabled(this)?"Уведомления отключены в Android":prefs.getString("history",left>0?"Наблюдение включено":"Для работы в фоне включите наблюдение").split("\n\n")[0]);
         }
-        put(benchText,benchReport());put(heat,"Силовой заблокирован");put(device,id.isEmpty()?"Не задан":id);put(address,ip.isEmpty()?"Не подключён":ip);
-        put(warning,sample==null?"Нет свежих данных":sample.optBoolean("fault")?"Авария контроллера":sample.isNull("temperature")?"Датчик температуры не найден / нет данных":"Показания обновляются");
     }
 }
