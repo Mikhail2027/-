@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();if(Watch.until==0&&pausedAt>0&&android.os.SystemClock.elapsedRealtime()-pausedAt>=20000){Watch.reset();sample=null;if(!id.isEmpty())status="Подключение…";}Watch.visible=true;active=true;ui.removeCallbacks(tick);ui.post(tick);}
     private long pausedAt;
-    @Override protected void onPause(){pausedAt=android.os.SystemClock.elapsedRealtime();if(steam!=null)steam.update(0,0);Watch.visible=false;closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
+    @Override protected void onPause(){pausedAt=android.os.SystemClock.elapsedRealtime();if(steam!=null)steam.update(0,0,0);Watch.visible=false;closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
     @Override protected void onDestroy(){generation++;active=false;ui.removeCallbacksAndMessages(null);worker.execute(remoteLink::close);worker.shutdown();super.onDestroy();}
     private static boolean privateIp(String ip){
         if(ip==null||!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
@@ -468,7 +468,7 @@ public class MainActivity extends Activity {
             boolean valid=pin>=0&&pin<6;
             boolean set=valid&&(sample.optInt("bench_mask")&(1<<pin))!=0;
             boolean manual=valid&&(sample.optInt("aux_ready")&(1<<i))!=0;
-            String state=writing?"Отправка…":sample==null?"Нет данных":!sample.has("aux_pins")?"Нужна 0.2.14.1":!valid?"Канал недоступен":sample.optBoolean("mcp_fault")?"Ошибка MCP":"GPA"+pin+" • "+(set?"ВКЛ":"ВЫКЛ")+(manual?"":" • Блок.");
+            String state=writing?"Отправка…":sample==null?"Нет данных":!sample.has("aux_pins")?"Нужна 0.2.14":!valid?"Канал недоступен":sample.optBoolean("mcp_fault")?"Ошибка MCP":"GPA"+pin+" • "+(set?"ВКЛ":"ВЫКЛ")+(manual?"":" • Блок.");
             channels[i].setText(names[i]+"  ·  "+state);
             channels[i].setTextColor(set?ACCENT:TEXT);
             onKeys[i].setEnabled(ready&&manual&&!set);
@@ -487,7 +487,7 @@ public class MainActivity extends Activity {
         LinearLayout title=new LinearLayout(this);title.setOrientation(1);title.setPadding(dp(12),0,0,0);
         label(title,s?"Настройки":"Моя сауна",22,TEXT,true,0);
         connection=label(title,status,13,MUTED,false,0);
-        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.14.1",12,ACCENT,false));
+        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.15",12,ACCENT,false));
         root.addView(brand);brand.setPadding(0,0,0,dp(12));
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
@@ -512,6 +512,12 @@ public class MainActivity extends Activity {
             label(readings,"ПАРНАЯ",13,ACCENT,true,0);
             temp=label(readings,"",40,TEXT,true,2);temp.setMaxLines(1);
             temp.setTypeface(Typeface.SERIF,Typeface.BOLD);
+            temp.setAutoSizeTextTypeUniformWithConfiguration(12,35,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            temp.getLayoutParams().height=dp(50);
+            scene.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                int available=Math.max(dp(50),Math.round((r-l)*.315f)-dp(15));
+                if(temp!=null&&temp.getLayoutParams().width!=available){temp.getLayoutParams().width=available;temp.requestLayout();}
+            });
             temp.setShadowLayer(5,0,2,Color.BLACK);
             target=label(readings,"",14,TEXT,true,1);humid=label(readings,"",14,TEXT,true,0);
             LinearLayout c=card("");clock=text("",16,TEXT,true);heat=text("",14,ACCENT,true);pair(c,clock,heat);
@@ -574,7 +580,8 @@ public class MainActivity extends Activity {
         int level=SteamState.level(ok&&sample.optBoolean("bench_armed"),ok&&sample.optBoolean("bench_heat"),
             !active||fault||bad||mcp||!ok||sample.isNull("temperature")||sample.optBoolean("session_finished"),
             android.os.SystemClock.elapsedRealtime()-sampleAt,secs);
-        steam.update(level,sampleAt+Math.min(10000L,secs*1000L));
+        int count=ok?SteamState.brooms(sample.optInt("brooms",-1),sample.optDouble("temperature",Double.NaN)):0;
+        steam.update(level,sampleAt+Math.min(10000L,secs*1000L),count);
         if(level==1)put(heat,"Пауза нагрева");
         put(warning,!ok?"Нет свежих данных":(fault?"Авария  ·  ":"")+(bad?"DS18B20 — нет данных":"DS18B20 ✓")+(mcp?"  ·  Ошибка MCP":"")+"\nСиловые выходы заблокированы");
         warning.setTextColor(fault||bad||mcp?0xffff967f:MUTED);

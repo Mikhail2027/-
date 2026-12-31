@@ -27,6 +27,7 @@ class Check {
   assert SteamState.level(true,true,true,0,60)==0;
   assert SteamState.level(true,true,false,10000,60)==0;
   assert SteamState.level(true,true,false,1000,1)==0;
+  assert SteamState.brooms(0,90)==0;assert SteamState.brooms(2,41)==2;assert SteamState.brooms(3,Double.NaN)==0;assert SteamState.brooms(-1,44.9)==0;assert SteamState.brooms(-1,45)==1;assert SteamState.brooms(-1,55)==2;assert SteamState.brooms(-1,65)==3;
   System.out.println("PASS");
  }
 }
