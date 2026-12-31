@@ -1,8 +1,8 @@
-name: Build Sauna 0.2.14-steam APK
+name: Build Sauna 0.2.14.1-steam APK
 on:
   workflow_dispatch:
   push:
-    branches: [sauna-0.2.14-steam]
+    branches: [sauna-0.2.14.1-steam]
 permissions:
   contents: write
 jobs:
@@ -24,6 +24,8 @@ jobs:
           gradle-version: '8.7'
       - name: Restore icon resources
         run: |
+          for f in app/src/main/assets/*.b64; do base64 -d "$f" > "${f%.b64}" && rm "$f"; done
+          echo "274999bbaa27290df9a02fecf2cb7340397d6d762392d190736854eba0209a18  app/src/main/assets/steam.gif" | sha256sum -c -
           base64 -d app/src/main/res/drawable-nodpi/sauna_emblem.webp.b64 > app/src/main/res/drawable-nodpi/sauna_emblem.webp
           base64 -d app/src/main/res/drawable-nodpi/sauna_launcher_art.webp.b64 > app/src/main/res/drawable-nodpi/sauna_launcher_art.webp
           rm app/src/main/res/drawable-nodpi/sauna_emblem.webp.b64 app/src/main/res/drawable-nodpi/sauna_launcher_art.webp.b64
@@ -34,14 +36,14 @@ jobs:
       - run: gradle --no-daemon assembleDebug
       - name: Record APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.14-steam.apk
-          sha256sum sauna-0.2.14-steam.apk > APK-SHA256.txt
-          stat -c %s sauna-0.2.14-steam.apk > APK-size.txt
+          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.14.1-steam.apk
+          sha256sum sauna-0.2.14.1-steam.apk > APK-SHA256.txt
+          stat -c %s sauna-0.2.14.1-steam.apk > APK-size.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sauna-0.2.14-steam
+          name: sauna-0.2.14.1-steam
           path: |
-            sauna-0.2.14-steam.apk
+            sauna-0.2.14.1-steam.apk
             APK-SHA256.txt
             APK-size.txt
           if-no-files-found: error
@@ -49,6 +51,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.2.14-steam sauna-0.2.14-steam.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.14 • Пар" --notes "Для стенда 0.2.15, только светодиоды. В ручном режиме при потере связи выходы остаются включёнными. Силовые нагрузки не подключать." --prerelease
-          gh release download v0.2.14-steam -p '*.apk' -D verify
-          cmp sauna-0.2.14-steam.apk verify/sauna-0.2.14-steam.apk
+          gh release create v0.2.14.1-steam sauna-0.2.14.1-steam.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.14.1 • Пар" --notes "Для стенда 0.2.15, только светодиоды. В ручном режиме при потере связи выходы остаются включёнными. Силовые нагрузки не подключать." --prerelease
+          gh release download v0.2.14.1-steam -p '*.apk' -D verify
+          cmp sauna-0.2.14.1-steam.apk verify/sauna-0.2.14.1-steam.apk

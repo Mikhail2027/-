@@ -4,54 +4,54 @@ import android.content.Context;
 import android.graphics.*;
 import android.os.SystemClock;
 import android.view.View;
+import java.io.*;
 
+@SuppressWarnings("deprecation")
 final class SteamView extends View {
-    private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path ribbon=new Path();
-    private final float[] center=new float[33];
-    private final float[] width=new float[33];
-    private final Shader glow=new RadialGradient(50,57,43,0xcfff982f,0x00ff8020,Shader.TileMode.CLAMP);
+    private final Movie steam;
+    private final Bitmap room;
+    private final Paint photo=new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint plume=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint shade=new Paint();
+    private final Rect area=new Rect();
     private int level;
-    private long until;
-    SteamView(Context c){super(c);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+    private long until,started;
+    SteamView(Context c){
+        super(c);
+        try(InputStream gif=c.getAssets().open("steam.gif");InputStream image=c.getAssets().open("room.webp")){
+            steam=Movie.decodeStream(new BufferedInputStream(gif));
+            room=BitmapFactory.decodeStream(image);
+        }catch(IOException ex){throw new IllegalStateException(ex);}
+        setLayerType(LAYER_TYPE_SOFTWARE,null);
+        plume.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SCREEN));
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+        area.set(0,0,w,h);
+        if(w>0)shade.setShader(new LinearGradient(0,0,w,0,new int[]{0xd5120804,0xb51a0d06,0x00180b04},new float[]{0,.33f,.7f},Shader.TileMode.CLAMP));
+    }
     void update(int next,long deadline){
         until=deadline;
-        if(next!=level){level=next;invalidate();}
-    }
-    private void stone(Canvas c,float x,float y,float w,float h){
-        ink.setColor(level==2?0xffffc177:0xffbc8960);
-        c.drawOval(x-w,y-h,x+w,y+h,ink);
-        ink.setColor(0xff351c14);
-        c.drawOval(x-w+.6f,y-h+1.4f,x+w-.6f,y+h,ink);
-        ink.setColor(0xff724633);
-        c.drawOval(x-w*.64f,y-h*.4f,x+w*.25f,y,ink);
+        if(level==next)return;
+        if(level==0)started=SystemClock.elapsedRealtime();
+        level=next;invalidate();
     }
     @Override protected void onDraw(Canvas c){
+        if(room!=null)c.drawBitmap(room,null,area,photo);
+        c.drawRect(area,shade);
         long now=SystemClock.elapsedRealtime();
         if(now>=until)level=0;
-        float scale=Math.min(getWidth()/100f,getHeight()/72f);
-        c.save();c.translate((getWidth()-100*scale)/2,(getHeight()-72*scale)/2);c.scale(scale,scale);
-        if(level!=0){
-            float t=(now%120000L)/1000f;
-            ink.setShader(glow);ink.setAlpha(level==2?225:75);c.drawRect(0,0,100,72,ink);ink.setShader(null);
-            for(int j=-1;j<=1;j++){
-                double phase=t*(level==2?3.14:1.57)+j*1.8;
-                float height=(level==2?48:32)-Math.abs(j)*7+3*(float)Math.sin(phase*.5);
-                for(int k=0;k<=32;k++){
-                    float u=k/32f;
-                    center[k]=50+j*(14+5*u)+(3+3*u)*(float)Math.sin(8*u-phase)+2*u*(float)Math.cos(12*u+phase);
-                    width[k]=(level==2?3.1f:1.9f)*(float)Math.sin(Math.PI*u)*(.95f+.25f*(float)Math.cos(9*u-phase));
-                }
-                for(int layer=3;layer>=1;layer--){
-                    ribbon.rewind();ribbon.moveTo(center[0],54);
-                    for(int k=1;k<=32;k++)ribbon.lineTo(center[k]+layer*width[k],54-height*k/32);
-                    for(int k=31;k>=0;k--)ribbon.lineTo(center[k]-layer*width[k],54-height*k/32);
-                    ribbon.close();ink.setColor(0xfffff5dc);ink.setAlpha(layer==1?(level==2?245:174):30);c.drawPath(ribbon,ink);
-                }
-            }
-            postInvalidateDelayed(40);
-        }
-        stone(c,50,54,13,7);stone(c,32,59,12,6);stone(c,68,59,12,6);stone(c,49,63,13,6);
+        if(level==0||steam==null)return;
+        int duration=steam.duration()>0?steam.duration():4000;
+        long elapsed=now-started;
+        steam.setTime((int)(elapsed%duration));
+        float edge=Math.min(getWidth()*.33f,getHeight()*.67f);
+        float a=Math.min(1f,elapsed/550f);
+        plume.setAlpha(Math.round((level==2?225:173)*a));
+        c.save();c.translate(getWidth()*.795f-edge*.5f,getHeight()*.665f-edge*.93f+8*(1-a));
+        c.scale(edge/steam.width(),edge/steam.height());
+        steam.draw(c,0,0,plume);
         c.restore();
+        postInvalidateDelayed(elapsed<550?40:Math.min(250-elapsed%250,until-now));
     }
 }

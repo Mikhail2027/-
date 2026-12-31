@@ -468,7 +468,7 @@ public class MainActivity extends Activity {
             boolean valid=pin>=0&&pin<6;
             boolean set=valid&&(sample.optInt("bench_mask")&(1<<pin))!=0;
             boolean manual=valid&&(sample.optInt("aux_ready")&(1<<i))!=0;
-            String state=writing?"Отправка…":sample==null?"Нет данных":!sample.has("aux_pins")?"Нужна 0.2.14":!valid?"Канал недоступен":sample.optBoolean("mcp_fault")?"Ошибка MCP":"GPA"+pin+" • "+(set?"ВКЛ":"ВЫКЛ")+(manual?"":" • Блок.");
+            String state=writing?"Отправка…":sample==null?"Нет данных":!sample.has("aux_pins")?"Нужна 0.2.14.1":!valid?"Канал недоступен":sample.optBoolean("mcp_fault")?"Ошибка MCP":"GPA"+pin+" • "+(set?"ВКЛ":"ВЫКЛ")+(manual?"":" • Блок.");
             channels[i].setText(names[i]+"  ·  "+state);
             channels[i].setTextColor(set?ACCENT:TEXT);
             onKeys[i].setEnabled(ready&&manual&&!set);
@@ -487,7 +487,7 @@ public class MainActivity extends Activity {
         LinearLayout title=new LinearLayout(this);title.setOrientation(1);title.setPadding(dp(12),0,0,0);
         label(title,s?"Настройки":"Моя сауна",22,TEXT,true,0);
         connection=label(title,status,13,MUTED,false,0);
-        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.14",12,ACCENT,false));
+        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.14.1",12,ACCENT,false));
         root.addView(brand);brand.setPadding(0,0,0,dp(12));
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
@@ -501,14 +501,19 @@ public class MainActivity extends Activity {
             if(!id.isEmpty())body.addView(button("Удалить вход",true,v->removePair()));
         }else{
             LinearLayout hero=card("");hero.setBackground(new Timber());
-            LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);hero.addView(top);
-            LinearLayout readings=new LinearLayout(this);readings.setOrientation(1);
-            top.addView(readings,new LinearLayout.LayoutParams(0,-2,1));
+            hero.setPadding(0,0,0,0);hero.setBackground(bg(PANEL,19));hero.setClipToOutline(true);
+            FrameLayout scene=new FrameLayout(this);
+            hero.addView(scene,new LinearLayout.LayoutParams(-1,-2));
             steam=new SteamView(this);
-            top.addView(steam,new LinearLayout.LayoutParams(dp(92),dp(72)));
+            scene.addView(steam,new FrameLayout.LayoutParams(-1,-1));
+            LinearLayout readings=new LinearLayout(this);readings.setOrientation(1);
+            readings.setPadding(dp(15),dp(13),dp(10),dp(11));
+            scene.addView(readings,new FrameLayout.LayoutParams(-1,-2));
             label(readings,"ПАРНАЯ",13,ACCENT,true,0);
-            temp=label(readings,"",46,TEXT,true,2);temp.setMaxLines(1);temp.setAutoSizeTextTypeUniformWithConfiguration(16,46,1,android.util.TypedValue.COMPLEX_UNIT_SP);temp.setMinHeight(dp(56));temp.setTypeface(Typeface.SERIF,Typeface.BOLD);
-            target=text("",15,TEXT,false);humid=text("",15,TEXT,false);pair(hero,target,humid);
+            temp=label(readings,"",40,TEXT,true,2);temp.setMaxLines(1);
+            temp.setTypeface(Typeface.SERIF,Typeface.BOLD);
+            temp.setShadowLayer(5,0,2,Color.BLACK);
+            target=label(readings,"",14,TEXT,true,1);humid=label(readings,"",14,TEXT,true,0);
             LinearLayout c=card("");clock=text("",16,TEXT,true);heat=text("",14,ACCENT,true);pair(c,clock,heat);
             warning=label(c,"",14,MUTED,false,0);warning.setPadding(0,dp(7),0,0);
             if(id.isEmpty())body.addView(button("Подключить по QR 2",true,v->scan()));
