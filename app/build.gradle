@@ -4,11 +4,11 @@ android {
     namespace 'ru.saunacontrol.sizetest'
     compileSdk 35
     defaultConfig {
-        applicationId 'ru.saunacontrol.wood11'
+        applicationId 'ru.saunacontrol.wood12'
         minSdk 26
         targetSdk 35
-        versionCode 35
-        versionName '0.2.11'
+        versionCode 36
+        versionName '0.2.12'
     }
     buildTypes {
         debug { minifyEnabled true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') }

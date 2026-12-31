@@ -1,10 +1,10 @@
-name: Build Sauna 0.2.11-wood APK
+name: Build Sauna 0.2.12-aux APK
 on:
   workflow_dispatch:
   push:
-    branches: [sauna-0.2.11-wood]
+    branches: [sauna-0.2.12-aux]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -34,14 +34,21 @@ jobs:
       - run: gradle --no-daemon assembleDebug
       - name: Record APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.11-wood.apk
-          sha256sum sauna-0.2.11-wood.apk > APK-SHA256.txt
-          stat -c %s sauna-0.2.11-wood.apk > APK-size.txt
+          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.12-aux.apk
+          sha256sum sauna-0.2.12-aux.apk > APK-SHA256.txt
+          stat -c %s sauna-0.2.12-aux.apk > APK-size.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sauna-0.2.11-wood
+          name: sauna-0.2.12-aux
           path: |
-            sauna-0.2.11-wood.apk
+            sauna-0.2.12-aux.apk
             APK-SHA256.txt
             APK-size.txt
           if-no-files-found: error
+      - name: Publish Android bench prerelease for QR 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.2.12-aux sauna-0.2.12-aux.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.12 • Выходы" --notes "Для стенда 0.2.14, только светодиоды. В ручном режиме при потере связи выходы остаются включёнными. Силовые нагрузки не подключать." --prerelease
+          gh release download v0.2.12-aux -p '*.apk' -D verify
+          cmp sauna-0.2.12-aux.apk verify/sauna-0.2.12-aux.apk

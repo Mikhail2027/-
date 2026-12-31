@@ -1,0 +1,30 @@
+﻿Сауна 0.2.13 • ESP32-2432S028 с двумя USB
+
+Только стенд со светодиодами. Печь и силовые реле не подключать.
+
+1. Распакуйте весь архив в папку с коротким путём, например C:\Sauna.
+Откройте SaunaBench_0213\SaunaBench_0213.ino. Оставьте рабочую версию ядра ESP32.
+
+2. В меню «Инструменты» задайте параметры
+
+Плата                                  ESP32 Dev Module
+Порт                                   порт CYD из Диспетчера устройств
+Upload Speed                           115200
+CPU Frequency                          240MHz (WiFi/BT)
+Flash Frequency                        40MHz
+Flash Mode                             DIO
+Flash Size                             4MB (32Mb)
+Partition Scheme                       Huge APP (3MB No OTA/1MB SPIFFS)
+PSRAM                                  Disabled
+Core Debug Level                       None
+Erase All Flash Before Sketch Upload   Disabled
+
+3. Библиотеки
+
+DallasTemperature, OneWire, DHT sensor library (Adafruit), Adafruit Unified Sensor, Adafruit SHT31 Library, Adafruit BME280 Library, GFX Library for Arduino, U8g2 и XPT2046_Touchscreen, PubSubClient (Nick O’Leary, версия 2.8).
+QR входит в проект. Wi-Fi входит в пакет ESP32.
+
+4. Нажмите «Проверить», затем «Загрузить». Монитор порта — 115200 бод.
+Не включайте полное стирание Flash, чтобы сохранить настройки и привязки.
+
+Для этой версии сборка на ESP32 не проверялась.

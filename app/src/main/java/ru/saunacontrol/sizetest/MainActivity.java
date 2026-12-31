@@ -269,8 +269,9 @@ public class MainActivity extends Activity {
                     if(status.code!=200||!validStatus(status.json,expected))throw new java.io.IOException("identity");
                     String challenge=status.json.optString("challenge");
                     if(!validKey(challenge))throw new java.io.IOException("challenge");
-                    String cmd=endpoint.equals("/api/settings")?"settings":"stop";
+                    String cmd=endpoint.equals("/api/settings")?"settings":endpoint.equals("/api/aux")?"aux":"stop";
                     String request=cmd+"|"+challenge;
+                    if(cmd.equals("aux"))request+="|"+form.substring(4);
                     if(cmd.equals("settings")){
                         String[] args=form.split("&");
                         if(args.length!=4)throw new java.io.IOException("settings");
@@ -291,7 +292,8 @@ public class MainActivity extends Activity {
                     try(java.io.OutputStream out=c.getOutputStream()){out.write(data);}
                     code=c.getResponseCode();
                 }
-                if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":"Стоп принят";
+                if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":endpoint.equals("/api/aux")?"Команда принята • проверяем состояние":"Стоп принят";
+                else if(code==409&&endpoint.equals("/api/aux"))message="Команда отклонена. Проверьте режим и назначение выходов.";
                 else if(code==409)message="Уставка изменилась на контроллере. Откройте настройки снова.";
                 else if(code==403)message="Доступ устарел. Привяжите контроллер снова.";
                 else if(code==400)message="Недопустимые параметры";
@@ -380,6 +382,48 @@ public class MainActivity extends Activity {
             stopWatch();Watch.reset();generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();show(false);
         }).show();
     }
+    private AlertDialog outputsDialog;
+    private final TextView[] channels=new TextView[3];
+    private final Button[] onKeys=new Button[3],offKeys=new Button[3];
+    private final String[] names={"Вентилятор","Насос 1","Насос 2"};
+    private void aux(int i,boolean on){
+        if(!canControl()||sample.optJSONArray("aux_pins")==null)return;
+        int pin=sample.optJSONArray("aux_pins").optInt(i,255);
+        if(pin>=0&&pin<6)sendCommand("/api/aux","set="+i+pin+(on?1:0));
+    }
+    private void outputPanel(){
+        LinearLayout pane=new LinearLayout(this);pane.setOrientation(1);pane.setPadding(dp(16),dp(8),dp(16),dp(12));
+        label(pane,"Только светодиоды. При потере связи выходы останутся включёнными.",14,ACCENT,false,6);
+        for(int i=0;i<3;i++){
+            final int k=i;
+            channels[i]=label(pane,names[i],15,TEXT,true,5);channels[i].setPadding(0,dp(10),0,0);
+            onKeys[i]=button("Включить",false,v->aux(k,true));
+            offKeys[i]=button("Выключить",false,v->aux(k,false));
+            pair(pane,onKeys[i],offKeys[i]);
+        }
+        ScrollView list=new ScrollView(this);list.addView(pane);
+        outputsDialog=new AlertDialog.Builder(this).setTitle("Выходы • MCP23017").setView(list)
+            .setNegativeButton("Закрыть",null).setPositiveButton("Стоп всем",null).create();
+        outputsDialog.setOnDismissListener(d->outputsDialog=null);
+        outputsDialog.show();outputsDialog.getButton(-1).setOnClickListener(v->sendCommand("/api/stop",""));refreshOutputs();
+    }
+    private void refreshOutputs(){
+        if(outputsDialog==null)return;
+        boolean ready=canControl()&&!writing;
+        outputsDialog.getButton(-1).setEnabled(ready);
+        for(int i=0;i<3;i++){
+            int pin=sample==null||sample.optJSONArray("aux_pins")==null?255:sample.optJSONArray("aux_pins").optInt(i,255);
+            boolean valid=pin>=0&&pin<6;
+            boolean set=valid&&(sample.optInt("bench_mask")&(1<<pin))!=0;
+            boolean manual=valid&&(sample.optInt("aux_ready")&(1<<i))!=0;
+            String state=writing?"Отправка…":sample==null?"Нет данных":!sample.has("aux_pins")?"Нужна 0.2.14":!valid?"Канал недоступен":sample.optBoolean("mcp_fault")?"Ошибка MCP":"GPA"+pin+" • "+(set?"ВКЛ":"ВЫКЛ")+(manual?"":" • Блок.");
+            channels[i].setText(names[i]+"  ·  "+state);
+            channels[i].setTextColor(set?ACCENT:TEXT);
+            onKeys[i].setEnabled(ready&&manual&&!set);
+            offKeys[i].setEnabled(ready&&valid&&set&&(sample.optInt("aux_manual")&(1<<i))!=0);
+            onKeys[i].setAlpha(onKeys[i].isEnabled()?1f:.45f);offKeys[i].setAlpha(offKeys[i].isEnabled()?1f:.45f);
+        }
+    }
     private void show(boolean s){
         settings=s;usersText=slotText=clock=last=temp=humid=target=heat=device=address=hyst=warning=null;editButton=stopButton=monitor=null;
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);
@@ -391,7 +435,7 @@ public class MainActivity extends Activity {
         LinearLayout title=new LinearLayout(this);title.setOrientation(1);title.setPadding(dp(12),0,0,0);
         label(title,s?"Настройки":"Моя сауна",22,TEXT,true,0);
         connection=label(title,status,13,MUTED,false,0);
-        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.11",12,ACCENT,false));
+        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.12",12,ACCENT,false));
         root.addView(brand);brand.setPadding(0,0,0,dp(12));
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
@@ -411,6 +455,8 @@ public class MainActivity extends Activity {
             warning=label(c,"",14,MUTED,false,0);warning.setPadding(0,dp(7),0,0);
             if(id.isEmpty())body.addView(button("Подключить по QR 2",true,v->scan()));
             else{
+                Button outputs=button("Выходы  •  Вентилятор и насосы",true,v->outputPanel());
+                LinearLayout.LayoutParams outLp=new LinearLayout.LayoutParams(-1,-2);outLp.bottomMargin=dp(9);body.addView(outputs,outLp);
                 LinearLayout alerts=card("ОПОВЕЩЕНИЯ");last=label(alerts,"",13,MUTED,false,9);last.setMaxLines(2);last.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 monitor=button("Наблюдать 2 ч",true,v->{if(Watch.until>0){stopWatch();ui.postDelayed(this::refresh,400);}else checkNotice();});
                 pair(alerts,monitor,button("Журнал",true,v->journal()));
@@ -444,6 +490,7 @@ public class MainActivity extends Activity {
         return "Телефон № "+sample.optInt("user_slot")+"   •   Wi-Fi "+sample.optInt("wifi_rssi")+" дБм\nРабота "+m/60+" ч "+m%60+" мин   •   "+sample.optLong("heap_free")/1024+" КБ свободно";
     }
     private void refresh(){
+        refreshOutputs();
         boolean ok=sample!=null;
         put(connection,status);connection.setTextColor(ok?0xffa6d6aa:MUTED);
         put(device,id.isEmpty()?"Не привязан":id);put(address,ip);
