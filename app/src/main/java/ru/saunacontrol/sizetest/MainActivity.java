@@ -50,17 +50,18 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private final Runnable tick=new Runnable(){public void run(){if(active){if(!id.isEmpty())Watch.check(MainActivity.this);refresh();poll();ui.postDelayed(this,2500);}}};
+    private final Runnable tick=new Runnable(){public void run(){if(active){if(!id.isEmpty())Watch.check(MainActivity.this);if(busy)refresh();poll();ui.postDelayed(this,2500);}}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         prefs=getSharedPreferences("local_pair",MODE_PRIVATE);
         ip=prefs.getString("ip","");key=prefs.getString("key","");id=prefs.getString("id","");boundVersion=prefs.getInt("version",0);
         if(!privateIp(ip)||!validKey(key)){ip="";key="";id="";}
-        if(!ip.isEmpty())status="Подключение...";
+        Watch.channels(this);if(!ip.isEmpty())status="Подключение...";
         show(false);
     }
-    @Override protected void onResume(){super.onResume();Watch.visible=true;active=true;ui.removeCallbacks(tick);ui.post(tick);}
-    @Override protected void onPause(){Watch.visible=false;closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
+    @Override protected void onResume(){super.onResume();if(Watch.until==0&&pausedAt>0&&android.os.SystemClock.elapsedRealtime()-pausedAt>=20000){Watch.reset();sample=null;if(!id.isEmpty())status="Подключение…";}Watch.visible=true;active=true;ui.removeCallbacks(tick);ui.post(tick);}
+    private long pausedAt;
+    @Override protected void onPause(){pausedAt=android.os.SystemClock.elapsedRealtime();Watch.visible=false;closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
     @Override protected void onDestroy(){generation++;active=false;ui.removeCallbacksAndMessages(null);worker.execute(remoteLink::close);worker.shutdown();super.onDestroy();}
     private static boolean privateIp(String ip){
         if(ip==null||!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
@@ -246,7 +247,7 @@ public class MainActivity extends Activity {
             ui.post(()->{
                 busy=false;if(g!=generation){if(active)poll();return;}
                 if(active&&(!expected.isEmpty()||r!=null))Watch.observe(this,r);sample=r;viaInternet=internet;status=r==null?failure:internet?"Подключено • Интернет":"Подключено • Wi-Fi / VPN";
-                if(r!=null&&expected.isEmpty()){remoteInvitation=false;invitationRequest="";id=r.optString("id");key=r.optString("key",secret);boundVersion=r.optInt("version");prefs.edit().putString("ip",host).putString("key",key).putString("id",id).putInt("version",boundVersion).apply();}
+                if(r!=null&&(expected.isEmpty()||boundVersion!=r.optInt("version"))){remoteInvitation=false;invitationRequest="";id=r.optString("id");key=r.optString("key",secret);boundVersion=r.optInt("version");prefs.edit().putString("ip",host).putString("key",key).putString("id",id).putInt("version",boundVersion).apply();}
                 if(r!=null&&expected.isEmpty())show(false);else refresh();
             });
         });
@@ -462,7 +463,7 @@ public class MainActivity extends Activity {
         if(monitor!=null){
             long left=Watch.until-android.os.SystemClock.elapsedRealtime();
             monitor.setText(left>0?"Выкл. • "+((left+59999)/60000)+" мин":"Наблюдать 2 ч");
-            put(last,!Watch.enabled(this)?"Уведомления отключены в Android":prefs.getString("history",left>0?"Наблюдение включено":"Для работы в фоне включите наблюдение").split("\n\n")[0]);
+            put(last,!Watch.manager(this).areNotificationsEnabled()?"Уведомления отключены в Android":prefs.getString("history",left>0?"Наблюдение включено":"Для работы в фоне включите наблюдение").split("\n\n")[0]);
         }
     }
 }
