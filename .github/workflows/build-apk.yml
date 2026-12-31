@@ -1,8 +1,8 @@
-name: Build Sauna 0.2.13-scenes APK
+name: Build Sauna 0.2.14-steam APK
 on:
   workflow_dispatch:
   push:
-    branches: [sauna-0.2.13-scenes]
+    branches: [sauna-0.2.14-steam]
 permissions:
   contents: write
 jobs:
@@ -29,19 +29,19 @@ jobs:
           rm app/src/main/res/drawable-nodpi/sauna_emblem.webp.b64 app/src/main/res/drawable-nodpi/sauna_launcher_art.webp.b64
       - name: Verify notification transitions
         run: |
-          javac -d /tmp/alert-test checks/Check.java app/src/main/java/ru/saunacontrol/sizetest/AlertEdges.java
+          javac -d /tmp/alert-test checks/Check.java app/src/main/java/ru/saunacontrol/sizetest/AlertEdges.java app/src/main/java/ru/saunacontrol/sizetest/SteamState.java
           java -ea -cp /tmp/alert-test ru.saunacontrol.sizetest.Check
       - run: gradle --no-daemon assembleDebug
       - name: Record APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.13-scenes.apk
-          sha256sum sauna-0.2.13-scenes.apk > APK-SHA256.txt
-          stat -c %s sauna-0.2.13-scenes.apk > APK-size.txt
+          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.14-steam.apk
+          sha256sum sauna-0.2.14-steam.apk > APK-SHA256.txt
+          stat -c %s sauna-0.2.14-steam.apk > APK-size.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sauna-0.2.13-scenes
+          name: sauna-0.2.14-steam
           path: |
-            sauna-0.2.13-scenes.apk
+            sauna-0.2.14-steam.apk
             APK-SHA256.txt
             APK-size.txt
           if-no-files-found: error
@@ -49,6 +49,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.2.13-scenes sauna-0.2.13-scenes.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.13 • Сценарии" --notes "Для стенда 0.2.15, только светодиоды. В ручном режиме при потере связи выходы остаются включёнными. Силовые нагрузки не подключать." --prerelease
-          gh release download v0.2.13-scenes -p '*.apk' -D verify
-          cmp sauna-0.2.13-scenes.apk verify/sauna-0.2.13-scenes.apk
+          gh release create v0.2.14-steam sauna-0.2.14-steam.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.14 • Пар" --notes "Для стенда 0.2.15, только светодиоды. В ручном режиме при потере связи выходы остаются включёнными. Силовые нагрузки не подключать." --prerelease
+          gh release download v0.2.14-steam -p '*.apk' -D verify
+          cmp sauna-0.2.14-steam.apk verify/sauna-0.2.14-steam.apk

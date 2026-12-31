@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();if(Watch.until==0&&pausedAt>0&&android.os.SystemClock.elapsedRealtime()-pausedAt>=20000){Watch.reset();sample=null;if(!id.isEmpty())status="Подключение…";}Watch.visible=true;active=true;ui.removeCallbacks(tick);ui.post(tick);}
     private long pausedAt;
-    @Override protected void onPause(){pausedAt=android.os.SystemClock.elapsedRealtime();Watch.visible=false;closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
+    @Override protected void onPause(){pausedAt=android.os.SystemClock.elapsedRealtime();if(steam!=null)steam.update(0,0);Watch.visible=false;closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
     @Override protected void onDestroy(){generation++;active=false;ui.removeCallbacksAndMessages(null);worker.execute(remoteLink::close);worker.shutdown();super.onDestroy();}
     private static boolean privateIp(String ip){
         if(ip==null||!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
@@ -244,7 +244,7 @@ public class MainActivity extends Activity {
             final JSONObject r=result;final boolean internet=online;final String failure=error;
             ui.post(()->{
                 busy=false;if(g!=generation){if(active)poll();return;}
-                if(active&&(!expected.isEmpty()||r!=null))Watch.observe(this,r);sample=r;viaInternet=internet;status=r==null?failure:internet?"Подключено • Интернет":"Подключено • Wi-Fi / VPN";
+                if(active&&(!expected.isEmpty()||r!=null))Watch.observe(this,r);sample=r;sampleAt=android.os.SystemClock.elapsedRealtime();viaInternet=internet;status=r==null?failure:internet?"Подключено • Интернет":"Подключено • Wi-Fi / VPN";
                 if(r!=null&&(expected.isEmpty()||boundVersion!=r.optInt("version"))){remoteInvitation=false;invitationRequest="";id=r.optString("id");key=r.optString("key",secret);boundVersion=r.optInt("version");prefs.edit().putString("ip",host).putString("key",key).putString("id",id).putInt("version",boundVersion).apply();}
                 if(r!=null&&expected.isEmpty())show(false);else refresh();
             });
@@ -345,6 +345,8 @@ public class MainActivity extends Activity {
     private TextView text(String s,int sp,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private TextView label(LinearLayout b,String s,int sp,int color,boolean bold,int bottom){TextView t=text(s,sp,color,bold);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(bottom);b.addView(t,lp);return t;}
     private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(32));box.addView(r);return b;}
+    private SteamView steam;
+    private long sampleAt;
     private Button beginCycle;
     private boolean testNotice;
     private void notices(){
@@ -475,7 +477,7 @@ public class MainActivity extends Activity {
         }
     }
     private void show(boolean s){
-        beginCycle=null;settings=s;usersText=slotText=clock=last=temp=humid=target=heat=device=address=hyst=warning=null;editButton=stopButton=monitor=null;
+        steam=null;beginCycle=null;settings=s;usersText=slotText=clock=last=temp=humid=target=heat=device=address=hyst=warning=null;editButton=stopButton=monitor=null;
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(16)+i.getSystemWindowInsetLeft(),dp(10)+i.getSystemWindowInsetTop(),dp(16)+i.getSystemWindowInsetRight(),dp(10)+i.getSystemWindowInsetBottom());return i;});
         setContentView(root);root.requestApplyInsets();
@@ -485,7 +487,7 @@ public class MainActivity extends Activity {
         LinearLayout title=new LinearLayout(this);title.setOrientation(1);title.setPadding(dp(12),0,0,0);
         label(title,s?"Настройки":"Моя сауна",22,TEXT,true,0);
         connection=label(title,status,13,MUTED,false,0);
-        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.13",12,ACCENT,false));
+        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.14",12,ACCENT,false));
         root.addView(brand);brand.setPadding(0,0,0,dp(12));
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
@@ -499,8 +501,13 @@ public class MainActivity extends Activity {
             if(!id.isEmpty())body.addView(button("Удалить вход",true,v->removePair()));
         }else{
             LinearLayout hero=card("");hero.setBackground(new Timber());
-            label(hero,"ПАРНАЯ",13,ACCENT,true,0);
-            temp=label(hero,"",46,TEXT,true,2);temp.setTypeface(Typeface.SERIF,Typeface.BOLD);
+            LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);hero.addView(top);
+            LinearLayout readings=new LinearLayout(this);readings.setOrientation(1);
+            top.addView(readings,new LinearLayout.LayoutParams(0,-2,1));
+            steam=new SteamView(this);
+            top.addView(steam,new LinearLayout.LayoutParams(dp(92),dp(72)));
+            label(readings,"ПАРНАЯ",13,ACCENT,true,0);
+            temp=label(readings,"",46,TEXT,true,2);temp.setMaxLines(1);temp.setAutoSizeTextTypeUniformWithConfiguration(16,46,1,android.util.TypedValue.COMPLEX_UNIT_SP);temp.setMinHeight(dp(56));temp.setTypeface(Typeface.SERIF,Typeface.BOLD);
             target=text("",15,TEXT,false);humid=text("",15,TEXT,false);pair(hero,target,humid);
             LinearLayout c=card("");clock=text("",16,TEXT,true);heat=text("",14,ACCENT,true);pair(c,clock,heat);
             warning=label(c,"",14,MUTED,false,0);warning.setPadding(0,dp(7),0,0);
@@ -559,6 +566,11 @@ public class MainActivity extends Activity {
         boolean bad=ok&&(sample.isNull("ds_temp")||sample.optInt("ds_count")==0);
         boolean mcp=ok&&(sample.optBoolean("mcp_fault")||!sample.optBoolean("mcp_present"));
         boolean fault=ok&&sample.optBoolean("fault");
+        int level=SteamState.level(ok&&sample.optBoolean("bench_armed"),ok&&sample.optBoolean("bench_heat"),
+            !active||fault||bad||mcp||!ok||sample.isNull("temperature")||sample.optBoolean("session_finished"),
+            android.os.SystemClock.elapsedRealtime()-sampleAt,secs);
+        steam.update(level,sampleAt+Math.min(10000L,secs*1000L));
+        if(level==1)put(heat,"Пауза нагрева");
         put(warning,!ok?"Нет свежих данных":(fault?"Авария  ·  ":"")+(bad?"DS18B20 — нет данных":"DS18B20 ✓")+(mcp?"  ·  Ошибка MCP":"")+"\nСиловые выходы заблокированы");
         warning.setTextColor(fault||bad||mcp?0xffff967f:MUTED);
         if(monitor!=null){

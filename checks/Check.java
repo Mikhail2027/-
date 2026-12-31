@@ -21,6 +21,12 @@ class Check {
   assert s.contains("влажности")&&s.contains("остановлен");
   assert e.update(32000,9,DS).contains("DS18B20");
   AlertEdges other=new AlertEdges();other.choices=2;other.update(0,0,0);assert other.update(20,1,ARM|HEAT).isEmpty();assert other.update(40,2,0).contains("остановлен");assert other.stale(30000).isEmpty();
+  assert SteamState.level(true,true,false,500,60)==2;
+  assert SteamState.level(true,false,false,500,60)==1;
+  assert SteamState.level(false,true,false,0,60)==0;
+  assert SteamState.level(true,true,true,0,60)==0;
+  assert SteamState.level(true,true,false,10000,60)==0;
+  assert SteamState.level(true,true,false,1000,1)==0;
   System.out.println("PASS");
  }
 }
