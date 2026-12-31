@@ -20,6 +20,7 @@ class Check {
   s=e.update(31000,8,0);
   assert s.contains("влажности")&&s.contains("остановлен");
   assert e.update(32000,9,DS).contains("DS18B20");
+  AlertEdges other=new AlertEdges();other.choices=2;other.update(0,0,0);assert other.update(20,1,ARM|HEAT).isEmpty();assert other.update(40,2,0).contains("остановлен");assert other.stale(30000).isEmpty();
   System.out.println("PASS");
  }
 }

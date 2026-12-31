@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(code,names,results);
         if(code==41){
             if(results.length>0&&results[0]==0)checkNotice();
-            else Toast.makeText(this,"Разрешите уведомления в настройках Android",Toast.LENGTH_LONG).show();
+            else noticeSettings();
             return;
         }
         if(code!=20)return;
@@ -94,10 +94,8 @@ public class MainActivity extends Activity {
         if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=0){
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},41);return;
         }
-        if(!Watch.enabled(this)){
-            startActivity(new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));return;
-        }
+        if(!Watch.enabled(this)){noticeSettings();return;}
+        if(testNotice){testNotice=false;Watch.event(this,22,"Проверка звука этого телефона");return;}
         startWatch();
     }
     private void scan(){
@@ -269,9 +267,9 @@ public class MainActivity extends Activity {
                     if(status.code!=200||!validStatus(status.json,expected))throw new java.io.IOException("identity");
                     String challenge=status.json.optString("challenge");
                     if(!validKey(challenge))throw new java.io.IOException("challenge");
-                    String cmd=endpoint.equals("/api/settings")?"settings":endpoint.equals("/api/aux")?"aux":"stop";
+                    String cmd=endpoint.equals("/api/settings")?"settings":endpoint.equals("/api/aux")?"aux":endpoint.equals("/api/scene")?"scene":endpoint.equals("/api/start")?"start":"stop";
                     String request=cmd+"|"+challenge;
-                    if(cmd.equals("aux"))request+="|"+form.substring(4);
+                    if(cmd.equals("aux")||cmd.equals("scene"))request+="|"+form.substring(4);
                     if(cmd.equals("settings")){
                         String[] args=form.split("&");
                         if(args.length!=4)throw new java.io.IOException("settings");
@@ -292,7 +290,9 @@ public class MainActivity extends Activity {
                     try(java.io.OutputStream out=c.getOutputStream()){out.write(data);}
                     code=c.getResponseCode();
                 }
-                if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":endpoint.equals("/api/aux")?"Команда принята • проверяем состояние":"Стоп принят";
+                if(code==200)message=endpoint.equals("/api/settings")?"Настройки сохранены в контроллере":endpoint.equals("/api/aux")?"Команда принята • проверяем состояние":endpoint.equals("/api/start")?"Цикл запущен":endpoint.equals("/api/scene")?"Сценарий сохранён":"Стоп принят";
+                else if(code==409&&endpoint.equals("/api/scene"))message="Проверьте назначение, таймер и откройте сценарий заново";
+                else if(code==409&&endpoint.equals("/api/start"))message="Пуск запрещён. Проверьте датчик, выходы и аварии";
                 else if(code==409&&endpoint.equals("/api/aux"))message="Команда отклонена. Проверьте режим и назначение выходов.";
                 else if(code==409)message="Уставка изменилась на контроллере. Откройте настройки снова.";
                 else if(code==403)message="Доступ устарел. Привяжите контроллер снова.";
@@ -345,10 +345,60 @@ public class MainActivity extends Activity {
     private TextView text(String s,int sp,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private TextView label(LinearLayout b,String s,int sp,int color,boolean bold,int bottom){TextView t=text(s,sp,color,bold);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(bottom);b.addView(t,lp);return t;}
     private TextView row(LinearLayout box,String left){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);TextView a=text(left,15,MUTED,false),b=text("—",15,TEXT,true);b.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);r.addView(a,new LinearLayout.LayoutParams(0,-2,1));r.addView(b,new LinearLayout.LayoutParams(0,-2,1));r.setMinimumHeight(dp(32));box.addView(r);return b;}
+    private Button beginCycle;
+    private boolean testNotice;
+    private void notices(){
+        LinearLayout p=new LinearLayout(this);p.setOrientation(1);p.setPadding(dp(18),0,dp(18),0);
+        label(p,Watch.enabled(this)?"Android разрешает уведомления":"Разрешите уведомления в Android",14,ACCENT,false,4);
+        String[] choices={"Пуск цикла","Стоп и конец таймера","Запрос нагрева включён","Запрос нагрева отключён","Связь и перезапуск","Датчики и аварии"};
+        for(int i=0;i<choices.length;i++){
+            final String k="notice"+i;
+            CheckBox b=new CheckBox(this);b.setText(choices[i]);b.setChecked(prefs.getBoolean(k,true));
+            b.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(k,on).apply());p.addView(b);
+        }
+        pair(p,button("Проверить звук",true,v->{testNotice=true;checkNotice();}),button("Android",true,v->noticeSettings()));
+        label(p,"Для фоновых событий включите наблюдение на этом телефоне. Срок — 2 часа.",13,MUTED,false,4);
+        ScrollView sv=new ScrollView(this);sv.addView(p);
+        new AlertDialog.Builder(this).setTitle("На этом телефоне").setView(sv).setNegativeButton("Готово",null)
+         .setPositiveButton(Watch.until>0?"Выключить фон":"Включить фон",(d,w)->{testNotice=false;if(Watch.until>0)stopWatch();else checkNotice();}).show();
+    }
+    private void noticeSettings(){
+        android.content.Intent i=new android.content.Intent(Watch.manager(this).areNotificationsEnabled()?android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS:android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        startActivity(i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,"sauna_events"));
+    }
+    private void sceneList(){
+        if(sample==null||sample.optJSONArray("scene")==null){info("Сценарии","Дождитесь связи с прошивкой 0.2.15");return;}
+        new AlertDialog.Builder(this).setTitle("Сценарии").setItems(names,(d,i)->sceneEdit(i)).setNegativeButton("Закрыть",null).show();
+    }
+    private EditText input(LinearLayout box,String title,int value){
+        label(box,title,14,MUTED,false,1);EditText e=new EditText(this);e.setInputType(2);e.setSingleLine();e.setText(""+value);box.addView(e);return e;
+    }
+    private void sceneEdit(int i){
+        if(sample==null)return;
+        org.json.JSONArray a=sample.optJSONArray("scene");if(a==null||a.length()!=13)return;
+        int j=1+4*i;
+        LinearLayout p=new LinearLayout(this);p.setOrientation(1);p.setPadding(dp(20),0,dp(20),0);
+        String[] options={"Без сценария • режим выхода","При пуске цикла","При запросе нагрева","При достижении уставки"};
+        Spinner trigger=new Spinner(this);trigger.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,options));trigger.setSelection(a.optInt(j));p.addView(trigger);
+        int duration=a.optInt(j+2);
+        EditText delay=input(p,"Задержка, с",a.optInt(j+1)), minutes=input(p,"Работа, мин",duration/60), seconds=input(p,"Дополнительно, с (0–59)",duration%60),period=input(p,"Интервал пусков, мин (0 — один раз)",a.optInt(j+3));
+        label(p,"Общее для всех телефонов. Активный сценарий заменяет режим выхода. Таймер стенда — "+sample.optInt("limit_s")/60+" мин. Сохранение при остановке.",13,ACCENT,false,0);
+        ScrollView sv=new ScrollView(this);sv.addView(p);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(names[i]).setView(sv).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create();
+        d.show();d.getButton(-1).setOnClickListener(v->{
+            try{
+                int t=trigger.getSelectedItemPosition(),z=Integer.parseInt(delay.getText().toString()),m=Integer.parseInt(minutes.getText().toString()),s=Integer.parseInt(seconds.getText().toString()),r=Integer.parseInt(period.getText().toString());
+                if(m<0||m>5||s<0||s>59||m*60+s<1||m*60+s>300||z<0||z>299||r<0||r>5||r>0&&m*60+s>=r*60)throw new IllegalArgumentException();
+                if(!canControl()||writing||sample.optBoolean("bench_armed")||sample.optInt("bench_mask")!=0){info("Сценарии","Остановите стенд и дождитесь связи");return;}
+                if(t>0&&z>=sample.optInt("limit_s")){delay.setError("Задержка должна быть короче цикла");return;}
+                sendCommand("/api/scene","set="+a.optLong(0)+","+i+","+t+","+z+","+(m*60+s)+","+r);d.dismiss();
+            }catch(Exception e){info("Проверьте время","Работа 1–300 с, задержка 0–299 с, интервал 0–5 мин. При повторении интервал должен быть длиннее работы.");}
+        });
+    }
     private Button monitor;
     private TextView clock,last;
     private void startWatch(){
-        if(id.isEmpty()||sample==null){Toast.makeText(this,"Дождитесь связи с контроллером",Toast.LENGTH_LONG).show();return;}
+        if(id.isEmpty()){Toast.makeText(this,"Сначала привяжите телефон по QR 2",Toast.LENGTH_LONG).show();return;}
         try{startForegroundService(new android.content.Intent(this,Watch.class));}
         catch(RuntimeException e){Toast.makeText(this,"Android не разрешил фоновое наблюдение",Toast.LENGTH_LONG).show();}
         ui.postDelayed(this::refresh,450);
@@ -425,7 +475,7 @@ public class MainActivity extends Activity {
         }
     }
     private void show(boolean s){
-        settings=s;usersText=slotText=clock=last=temp=humid=target=heat=device=address=hyst=warning=null;editButton=stopButton=monitor=null;
+        beginCycle=null;settings=s;usersText=slotText=clock=last=temp=humid=target=heat=device=address=hyst=warning=null;editButton=stopButton=monitor=null;
         root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(BACK);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(16)+i.getSystemWindowInsetLeft(),dp(10)+i.getSystemWindowInsetTop(),dp(16)+i.getSystemWindowInsetRight(),dp(10)+i.getSystemWindowInsetBottom());return i;});
         setContentView(root);root.requestApplyInsets();
@@ -435,7 +485,7 @@ public class MainActivity extends Activity {
         LinearLayout title=new LinearLayout(this);title.setOrientation(1);title.setPadding(dp(12),0,0,0);
         label(title,s?"Настройки":"Моя сауна",22,TEXT,true,0);
         connection=label(title,status,13,MUTED,false,0);
-        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.12",12,ACCENT,false));
+        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.13",12,ACCENT,false));
         root.addView(brand);brand.setPadding(0,0,0,dp(12));
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
@@ -444,7 +494,8 @@ public class MainActivity extends Activity {
             LinearLayout d=card("КОНТРОЛЛЕР");device=label(d,"",15,TEXT,true,2);address=label(d,"",14,MUTED,false,3);usersText=row(d,"В сети / всего");
             pair(d,button("Сканировать",true,v->scan()),button("Ввести QR 2",true,v->manual()));
             LinearLayout tools=card("СЕРВИС");
-            pair(tools,button("Диагностика",true,v->info("Контроллер",health()+"\\n\\n"+sensorsReport()+"\\n\\n"+benchReport())),button("Уведомления",true,v->{Watch.channels(this);startActivity(new android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,"sauna_events"));}));
+            pair(tools,button("Диагностика",true,v->info("Контроллер",health()+"\\n\\n"+sensorsReport()+"\\n\\n"+benchReport())),button("Оповещения",true,v->notices()));
+            body.addView(button("Сценарии",true,v->sceneList()));
             if(!id.isEmpty())body.addView(button("Удалить вход",true,v->removePair()));
         }else{
             LinearLayout hero=card("");hero.setBackground(new Timber());
@@ -455,10 +506,12 @@ public class MainActivity extends Activity {
             warning=label(c,"",14,MUTED,false,0);warning.setPadding(0,dp(7),0,0);
             if(id.isEmpty())body.addView(button("Подключить по QR 2",true,v->scan()));
             else{
-                Button outputs=button("Выходы  •  Вентилятор и насосы",true,v->outputPanel());
+                LinearLayout outputs=new LinearLayout(this);outputs.setOrientation(1);
+                beginCycle=button("Пуск нагрева",false,v->new AlertDialog.Builder(this).setTitle("Запустить стенд?").setMessage("Только светодиоды. Будут запущены активные сценарии.").setPositiveButton("Пуск",(d,w)->sendCommand("/api/start","")).setNegativeButton("Отмена",null).show());
+                pair(outputs,beginCycle,button("Выходы",true,v->outputPanel()));
                 LinearLayout.LayoutParams outLp=new LinearLayout.LayoutParams(-1,-2);outLp.bottomMargin=dp(9);body.addView(outputs,outLp);
                 LinearLayout alerts=card("ОПОВЕЩЕНИЯ");last=label(alerts,"",13,MUTED,false,9);last.setMaxLines(2);last.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                monitor=button("Наблюдать 2 ч",true,v->{if(Watch.until>0){stopWatch();ui.postDelayed(this::refresh,400);}else checkNotice();});
+                monitor=button("Наблюдать 2 ч",true,v->{testNotice=false;if(Watch.until>0){stopWatch();ui.postDelayed(this::refresh,400);}else checkNotice();});
                 pair(alerts,monitor,button("Журнал",true,v->journal()));
             }
         }
@@ -498,6 +551,7 @@ public class MainActivity extends Activity {
         put(temp,number("temperature","°C"));put(humid,"Влажность "+number("humidity","%"));put(target,(settings?"":"Цель ")+number("target","°C"));put(hyst,number("hysteresis","°C"));
         if(editButton!=null)editButton.setEnabled(canControl()&&!writing);
         stopButton.setEnabled(canControl()&&!writing);
+        if(beginCycle!=null)beginCycle.setEnabled(canControl()&&!writing&&sample.optBoolean("start_ok"));
         if(settings)return;
         long secs=ok?sample.optLong("remaining_s"):0;
         put(clock,!ok?"Цикл —":sample.optBoolean("bench_armed")?String.format(Locale.ROOT,"%d:%02d",secs/60,secs%60):sample.optBoolean("session_finished")?"Завершён":"Остановлен");

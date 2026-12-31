@@ -27,7 +27,7 @@ public final class Watch extends Service {
     }
     static Notification make(Context c,String channel,String text){
         PendingIntent tap=PendingIntent.getActivity(c,1,new Intent(c,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(c,channel).setContentTitle("Сауна • Орех").setContentText(text)
+        return new Notification.Builder(c,channel).setContentTitle("Сауна • Сценарии").setContentText(text)
             .setStyle(new Notification.BigTextStyle().bigText(text)).setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(tap).setAutoCancel(channel.equals(ALERT)).setOnlyAlertOnce(channel.equals(LOW))
             .setOngoing(channel.equals(LOW)).build();
@@ -48,12 +48,17 @@ public final class Watch extends Service {
         p.edit().putInt("seq",(p.getInt("seq",0)+1)%30).apply();
     }
     static synchronized void reset(){identity="";edges=new AlertEdges();}
-    static synchronized void check(Context c){log(c,edges.stale(SystemClock.elapsedRealtime()));}
+    static void choices(Context c){
+        SharedPreferences p=c.getSharedPreferences("local_pair",0);int m=0;
+        for(int i=0;i<6;i++)if(p.getBoolean("notice"+i,true))m|=1<<i;
+        edges.choices=m;
+    }
+    static synchronized void check(Context c){choices(c);log(c,edges.stale(SystemClock.elapsedRealtime()));}
     static synchronized void observe(Context c,JSONObject j){
         if(j==null){check(c);return;}
         String device=j.optString("id");
         if(!device.equals(identity)){reset();identity=device;}
-        int f=0;
+        choices(c);int f=0;
         if(j.has("ds_count")&&(j.optInt("ds_count")==0||j.isNull("ds_temp")))f|=AlertEdges.DS;
         if(j.isNull("temperature"))f|=AlertEdges.TEMP;
         if(!j.isNull("humidity"))f|=AlertEdges.HUM;
