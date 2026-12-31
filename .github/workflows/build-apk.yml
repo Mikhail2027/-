@@ -1,10 +1,10 @@
-name: Build Sauna 0.2.9 APK
+name: Build Sauna 0.2.10-alerts APK
 on:
   workflow_dispatch:
   push:
-    branches: [sauna-0.2.9-bench]
+    branches: [sauna-0.2.10-alerts]
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,22 +27,21 @@ jobs:
           base64 -d app/src/main/res/drawable-nodpi/sauna_emblem.webp.b64 > app/src/main/res/drawable-nodpi/sauna_emblem.webp
           base64 -d app/src/main/res/drawable-nodpi/sauna_launcher_art.webp.b64 > app/src/main/res/drawable-nodpi/sauna_launcher_art.webp
           rm app/src/main/res/drawable-nodpi/sauna_emblem.webp.b64 app/src/main/res/drawable-nodpi/sauna_launcher_art.webp.b64
+      - name: Verify notification transitions
+        run: |
+          javac -d /tmp/alert-test checks/Check.java app/src/main/java/ru/saunacontrol/sizetest/AlertEdges.java
+          java -ea -cp /tmp/alert-test ru.saunacontrol.sizetest.Check
       - run: gradle --no-daemon assembleDebug
       - name: Record APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.9.apk
-          sha256sum sauna-0.2.9.apk > APK-SHA256.txt
-          stat -c %s sauna-0.2.9.apk > APK-size.txt
+          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.10-alerts.apk
+          sha256sum sauna-0.2.10-alerts.apk > APK-SHA256.txt
+          stat -c %s sauna-0.2.10-alerts.apk > APK-size.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sauna-0.2.9
+          name: sauna-0.2.10-alerts
           path: |
-            sauna-0.2.9.apk
+            sauna-0.2.10-alerts.apk
             APK-SHA256.txt
             APK-size.txt
           if-no-files-found: error
-      - name: Publish public APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create v0.2.9-bench sauna-0.2.9.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.9 — стенд MCP23017" --notes "Android APK. Одноразовая привязка QR по мобильному интернету. Только испытания, силовые выходы заблокированы." --prerelease

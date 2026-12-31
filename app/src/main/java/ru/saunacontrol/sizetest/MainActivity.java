@@ -59,8 +59,8 @@ public class MainActivity extends Activity {
         if(!ip.isEmpty())status="Подключение...";
         show(false);
     }
-    @Override protected void onResume(){super.onResume();active=true;ui.removeCallbacks(tick);ui.post(tick);}
-    @Override protected void onPause(){closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
+    @Override protected void onResume(){super.onResume();Watch.visible=true;active=true;ui.removeCallbacks(tick);ui.post(tick);}
+    @Override protected void onPause(){Watch.visible=false;closeScanner();active=false;ui.removeCallbacks(tick);super.onPause();}
     @Override protected void onDestroy(){generation++;active=false;ui.removeCallbacksAndMessages(null);worker.execute(remoteLink::close);worker.shutdown();super.onDestroy();}
     private static boolean privateIp(String ip){
         if(ip==null||!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
@@ -79,9 +79,25 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] results){
         super.onRequestPermissionsResult(code,names,results);
+        if(code==41){
+            if(results.length>0&&results[0]==0)checkNotice();
+            else Toast.makeText(this,"Разрешите уведомления в настройках Android",Toast.LENGTH_LONG).show();
+            return;
+        }
         if(code!=20)return;
         if(results.length>0&&results[0]==0)scan();
         else Toast.makeText(this,"Разрешите камеру или вставьте текст второго QR",Toast.LENGTH_LONG).show();
+    }
+    private void stopWatch(){stopService(new android.content.Intent(this,Watch.class));}
+    private void checkNotice(){
+        if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=0){
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},41);return;
+        }
+        if(!Watch.enabled(this)){
+            startActivity(new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));return;
+        }
+        Watch.event(this,10,"Пробное уведомление телефона • без команды контроллеру");
     }
     private void scan(){
         if(checkSelfPermission(android.Manifest.permission.CAMERA)!=0){
@@ -145,7 +161,7 @@ public class MainActivity extends Activity {
         final boolean mobile="SAUNA021".equals(parts[0]);
         new AlertDialog.Builder(this).setTitle("Привязать контроллер?")
             .setMessage(mobile?"Одноразовый вход через Интернет. Wi-Fi телефона не требуется. Для версии контроллера 0.2.3 каждый телефон получает отдельную привязку.":parts[1]+" • Подключение в доверенной сети Wi-Fi.")
-            .setPositiveButton("Привязать",(d,w)->{generation++;remoteInvitation=mobile;invitationRequest=mobile?RemoteLink.fresh():"";ip=parts[1];key=parts[2];id="";boundVersion=0;sample=null;status="Проверка кода…";refresh();poll();})
+            .setPositiveButton("Привязать",(d,w)->{stopWatch();Watch.reset();generation++;remoteInvitation=mobile;invitationRequest=mobile?RemoteLink.fresh():"";ip=parts[1];key=parts[2];id="";boundVersion=0;sample=null;status="Проверка кода…";refresh();poll();})
             .setNegativeButton("Отмена",null).show();
     }
     private void manual(){
@@ -192,7 +208,7 @@ public class MainActivity extends Activity {
         worker.execute(()->{
             JSONObject result=null;boolean online=false;String error=expected.isEmpty()?(pairRemote?"Ожидание QR 2 • проверьте Интернет контроллера и повторите сканирование при истечении кода":"Для первой привязки подключитесь к Wi-Fi контроллера"):"Нет связи • проверьте ИНТ на контроллере";
             HttpURLConnection c=null;
-            Network net=localNetwork();
+            Network net=null;try{net=localNetwork();}catch(RuntimeException ignored){}
             if(pairRemote)try{
                 RemoteLink.Reply reply=remoteLink.rpc("pair:"+secret,"pair",pairRid);
                 if(reply.code==200&&validStatus(reply.json,"")&&validKey(reply.json.optString("key"))&&reply.json.optInt("version")>=25){result=reply.json;online=true;}
@@ -218,7 +234,7 @@ public class MainActivity extends Activity {
             final JSONObject r=result;final boolean internet=online;final String failure=error;
             ui.post(()->{
                 busy=false;if(g!=generation){if(active)poll();return;}
-                sample=r;viaInternet=internet;status=r==null?failure:internet?"Подключено • Интернет":"Подключено • Wi-Fi / VPN";
+                if(active&&(!expected.isEmpty()||r!=null))Watch.observe(this,r);sample=r;viaInternet=internet;status=r==null?failure:internet?"Подключено • Интернет":"Подключено • Wi-Fi / VPN";
                 if(r!=null){remoteInvitation=false;invitationRequest="";id=r.optString("id");key=r.optString("key",secret);boundVersion=r.optInt("version");prefs.edit().putString("ip",host).putString("key",key).putString("id",id).putInt("version",boundVersion).apply();}
                 if(r!=null&&expected.isEmpty())show(false);else refresh();
             });
@@ -333,7 +349,7 @@ public class MainActivity extends Activity {
         logoParams.rightMargin=dp(12);
         brand.addView(emblem,logoParams);
         LinearLayout titles=new LinearLayout(this);titles.setOrientation(1);
-        label(titles,"САУНА  /  0.2.9",13,ACCENT,true,3);
+        label(titles,"САУНА  /  0.2.10 • ТЕСТ",13,ACCENT,true,3);
         label(titles,s?"Настройки":"Запуск и контроль",23,TEXT,true,0);
         brand.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams brandParams=new LinearLayout.LayoutParams(-1,-2);brandParams.bottomMargin=dp(12);
@@ -341,10 +357,20 @@ public class MainActivity extends Activity {
         connection=label(root,status,14,MUTED,false,16);
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){
+            LinearLayout alerts=card("Оповещения");
+            alerts.addView(button("Проверить уведомление",true,v->checkNotice()));
+            alerts.addView(button("Наблюдать 15 минут",true,v->{
+                if(!Watch.enabled(this)){checkNotice();return;}
+                if(id.isEmpty()||sample==null){Toast.makeText(this,"Сначала подключитесь по QR 2",Toast.LENGTH_LONG).show();return;}
+                startForegroundService(new android.content.Intent(this,Watch.class));
+                Toast.makeText(this,"Сверните приложение для проверки через Интернет",Toast.LENGTH_LONG).show();
+            }));
+            alerts.addView(button("Остановить наблюдение",true,v->stopWatch()));
+            label(alerts,"В фоне нужен Интернет. Для проверки нажмите «Тест связи» на другом телефоне.",13,MUTED,false,6);
             LinearLayout d=card("Контроллер");device=row(d,"Идентификатор");address=row(d,"Адрес");slotText=row(d,"Мой телефон");usersText=row(d,"В сети / привязано");
             d.addView(button("Сканировать QR 2 для входа",true,v->scan()));
             d.addView(button("Вставить текст QR 2",true,v->manual()));
-            d.addView(button("Удалить вход на телефоне",true,v->{generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
+            d.addView(button("Удалить вход на телефоне",true,v->{stopWatch();Watch.reset();generation++;remoteInvitation=false;invitationRequest="";ip=key=id="";boundVersion=0;sample=null;status="Не привязан";prefs.edit().clear().apply();refresh();}));
             LinearLayout c=card("Параметры контроллера");target=row(c,"Уставка");hyst=row(c,"Гистерезис");editButton=button("Изменить температуру",false,v->editSettings());c.addView(editButton);
             LinearLayout health=card("Состояние контроллера");systemText=label(health,"Нет данных",14,TEXT,false,0);
             LinearLayout diagnostic=card("Диагностика датчиков");sensorsText=label(diagnostic,"",14,TEXT,false,0);
