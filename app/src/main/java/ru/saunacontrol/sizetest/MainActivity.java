@@ -487,7 +487,7 @@ public class MainActivity extends Activity {
         LinearLayout title=new LinearLayout(this);title.setOrientation(1);title.setPadding(dp(12),0,0,0);
         label(title,s?"Настройки":"Моя сауна",22,TEXT,true,0);
         connection=label(title,status,13,MUTED,false,0);
-        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.15",12,ACCENT,false));
+        brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));brand.addView(text("0.2.16",12,ACCENT,false));
         root.addView(brand);brand.setPadding(0,0,0,dp(12));
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=new LinearLayout(this);body.setOrientation(1);scroll.addView(body);
         if(s){

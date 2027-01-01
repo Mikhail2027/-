@@ -9,25 +9,18 @@ import java.io.*;
 @SuppressWarnings("deprecation")
 final class SteamView extends View {
     private final Movie steam;
-    private final Bitmap room;
+    private final Bitmap room,wall;
     private final Paint photo=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint plume=new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint shade=new Paint();
     private final Rect area=new Rect();
     private int level,count;
-    private static final int[] left={429,308,190},right={533,406,283};
+    private static final int[] left={423,302,185},right={539,412,289};
     private final Rect from=new Rect(),to=new Rect();
-    // Mirror neighbouring boards to fill the three wall areas without a second photo.
     private void hideBroom(Canvas c,int slot){
-        if(slot==2){from.set(284,0,307,47);to.set(216,0,261,47);c.drawBitmap(room,from,to,photo);}
-        int x=left[slot],end=right[slot];
-        int source=slot==0?537:284,span=slot==0?31:23;
-        for(int j=0;x<end;j++){
-            int size=Math.min(end-x,span);
-            int top=slot==2?47:0;from.set(source,top,source+size,169);to.set(x,top,x+size,169);
-            c.save();if((j&1)==1)c.scale(-1,1,x+size*.5f,0);
-            c.drawBitmap(room,from,to,photo);c.restore();x+=size;
-        }
+        from.set(left[slot],0,right[slot],179);
+        to.set(left[slot],0,right[slot],179);
+        c.drawBitmap(wall,from,to,photo);
     }
     private long until,started;
     SteamView(Context c){
@@ -35,6 +28,7 @@ final class SteamView extends View {
         try(InputStream gif=c.getAssets().open("steam.gif");InputStream image=c.getAssets().open("room.webp")){
             steam=Movie.decodeStream(new BufferedInputStream(gif));
             room=BitmapFactory.decodeStream(image);
+            try(InputStream clean=c.getAssets().open("wall.webp")){wall=BitmapFactory.decodeStream(clean);}
         }catch(IOException ex){throw new IllegalStateException(ex);}
         setLayerType(LAYER_TYPE_SOFTWARE,null);
         plume.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SCREEN));

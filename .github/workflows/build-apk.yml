@@ -1,8 +1,8 @@
-name: Build Sauna 0.2.15-brooms APK
+name: Build Sauna 0.2.16-wall APK
 on:
   workflow_dispatch:
   push:
-    branches: [sauna-0.2.15-brooms]
+    branches: [sauna-0.2.16-wall]
 permissions:
   contents: write
 jobs:
@@ -36,14 +36,14 @@ jobs:
       - run: gradle --no-daemon assembleDebug
       - name: Record APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.15-brooms.apk
-          sha256sum sauna-0.2.15-brooms.apk > APK-SHA256.txt
-          stat -c %s sauna-0.2.15-brooms.apk > APK-size.txt
+          cp app/build/outputs/apk/debug/app-debug.apk sauna-0.2.16-wall.apk
+          sha256sum sauna-0.2.16-wall.apk > APK-SHA256.txt
+          stat -c %s sauna-0.2.16-wall.apk > APK-size.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sauna-0.2.15-brooms
+          name: sauna-0.2.16-wall
           path: |
-            sauna-0.2.15-brooms.apk
+            sauna-0.2.16-wall.apk
             APK-SHA256.txt
             APK-size.txt
           if-no-files-found: error
@@ -51,6 +51,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.2.15-brooms sauna-0.2.15-brooms.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.15 • Веники" --notes "Для стенда 0.2.16, только светодиоды. В ручном режиме при потере связи выходы остаются включёнными. Силовые нагрузки не подключать." --prerelease
-          gh release download v0.2.15-brooms -p '*.apk' -D verify
-          cmp sauna-0.2.15-brooms.apk verify/sauna-0.2.15-brooms.apk
+          gh release create v0.2.16-wall sauna-0.2.16-wall.apk APK-SHA256.txt --target "$GITHUB_SHA" --title "Сауна 0.2.15 • Стена" --notes "Для стенда 0.2.16, только светодиоды. В ручном режиме при потере связи выходы остаются включёнными. Силовые нагрузки не подключать." --prerelease
+          gh release download v0.2.16-wall -p '*.apk' -D verify
+          cmp sauna-0.2.16-wall.apk verify/sauna-0.2.16-wall.apk
